@@ -1646,10 +1646,15 @@ async function setupPaginatedEnteralTest(page, failFrom = null) {
         window.__enteralOriginal = structuredClone(allEnteralDrugs);
         const rows = Array.from({ length: 1100 }, (_, i) => ({
             drug_code: `D${String(i).padStart(5, '0')}`, drug_name: 'Same product name',
-            drug_type: i < 7 || i >= 1066 ? 'enteral nutrition' : 'drug', is_active: true,
+            drug_type: i < 7 || i >= 1066 ? 'enteral nutrition' : 'drug', is_active: true, statuscode: i === 1099 ? ' Online ' : 'online',
             nutrition_configs: i === 995 ? { product_type: 'powder' } : i === 996 ? [{ product_type: 'liquid' }] : []
         }));
         rows.push({ drug_code: 'INACTIVE', drug_name: 'Inactive food', drug_type: 'enteral nutrition', is_active: false });
+        for (const [i, statuscode] of ['offline', '', null, undefined, 'online pending'].entries()) {
+            rows.push({ drug_code: `EXCLUDED${i}`, drug_name: 'Unavailable food', drug_type: 'enteral nutrition', is_active: true, statuscode,
+                nutrition_configs: { product_type: 'powder' } });
+        }
+        rows.find(row => row.drug_code === 'INACTIVE').statuscode = 'online';
         const originalFrom = window.__mockClient.from;
         window.__mockClient.from = table => {
             if (table !== 'drugs') return originalFrom(table);
@@ -1672,7 +1677,7 @@ async function setupPaginatedEnteralTest(page, failFrom = null) {
     }, failFrom);
 }
 
-test('enteral comparison loads every page before filtering, including unconfigured food beyond row 1000', async () => {
+test('enteral comparison offers only online food after loading every page, including unconfigured food beyond row 1000', async () => {
     await openPage('enteral_compare', async page => {
         await setupPaginatedEnteralTest(page);
         const result = await page.evaluate(async () => {
@@ -1683,9 +1688,10 @@ test('enteral comparison loads every page before filtering, including unconfigur
         assert.ok(result.codes.includes('D01099'));
         assert.ok(result.codes.includes('D00995') && result.codes.includes('D00996'), 'preserve config-only products');
         assert.ok(!result.codes.includes('INACTIVE'));
+        assert.ok(!result.codes.some(code => code.startsWith('EXCLUDED')), 'offline, blank and unknown statuses stay excluded even with preparation settings');
         assert.equal(new Set(result.codes).size, 43);
         assert.equal(await page.locator('.product-cb').count(), 43);
-        assert.deepEqual(result.pages.map(p => p.first), [0, 200, 400, 600, 800, 1000, 1100]);
+        assert.deepEqual(result.pages.map(p => p.first), [0, 200, 400, 600, 800, 1000, 1105]);
         assert.ok(result.pages.every(p => p.last === p.first + 499));
         assert.ok(result.pages.every(p => p.ordering.length === 1 && p.ordering[0].key === 'drug_code' && p.ordering[0].options.ascending));
     });
