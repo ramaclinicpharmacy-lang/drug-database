@@ -2137,3 +2137,86 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         });
     });
 }
+
+test('every nutrient input suggests the complete shared catalog including saved keys without product values', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        const result = await page.evaluate(() => {
+            const code = allEnteralDrugs[0].drug_code;
+            rankData['Ranking only (mg)'] = 3;
+            nutrientGroups['Configured only (mg)'] = 'specials';
+            nutrientsData.other = { vitamins: { 'Vitamin C (mg)': 1 }, specials: Object.fromEntries([['<img src=x onerror="window.__xss=1">', '0']]) };
+            openAdminModal(code, 'Product');
+            return ['macros','vitamins','minerals','specials'].map(cat => [...document.querySelectorAll('#dl-' + cat + ' option')].map(option => option.value));
+        });
+        for (const list of result) {
+            assert.deepEqual(list, result[0]);
+            for (const key of ['Taurine (mg)', 'Protein (g)', 'L-carnitine (mg)', 'Vitamin C (mg)', 'Ranking only (mg)', 'Configured only (mg)']) assert.ok(list.includes(key));
+        }
+        assert.equal(new Set(result[0]).size, result[0].length);
+    });
+});
+
+test('saving nutrients routes known names into configured groups and reopens there while preserving units and label basis', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        const result = await page.evaluate(async () => {
+            const code = allEnteralDrugs[0].drug_code;
+            nutrientGroups['Taurine (mg)'] = 'specials';
+            nutrientGroups['Calcium HMB (g)'] = 'specials';
+            nutrientGroups['__proto__'] = 'specials';
+            nutrientsData.other = { vitamins: { 'Vitamin C (mg)': 50 } };
+            document.getElementById('rank-modal').style.display = 'none';
+            openAdminModal(code, 'Product');
+            const initiallyGrouped = [...document.querySelectorAll('#admin-specials-list .key-input')].map(input => input.value);
+            for (const cat of nutrientCategories) document.getElementById('admin-' + cat.key + '-list').replaceChildren();
+            addJsonItem('admin-macros-list', 'Taurine (mg)', '<0.01 mg');
+            addJsonItem('admin-macros-list', 'Calcium HMB (g)', '0.220');
+            addJsonItem('admin-macros-list', 'Vitamin C (mg)', '0');
+            addJsonItem('admin-minerals-list', 'Protein (g)', '10.50');
+            addJsonItem('admin-vitamins-list', 'New ingredient (mg)', '1,000 mg');
+            addJsonItem('admin-vitamins-list', '__proto__', '2');
+            addJsonItem('admin-specials-list', 'Calcium HMB (mg)', '220');
+            await saveNutrientData();
+            const payload = window.__writes.find(write => write.table === 'enteral_nutrients').payload;
+            await fetchNutrients(); openAdminModal(code, 'Product');
+            const reopened = Object.fromEntries(nutrientCategories.map(cat => [cat.key, [...document.querySelectorAll('#admin-' + cat.key + '-list .key-input')].map(input => input.value)]));
+            return { payload, reopened, initiallyGrouped, protoValue: payload.specials['__proto__'] };
+        });
+        assert.ok(result.initiallyGrouped.includes('Taurine (mg)'));
+        assert.equal(result.payload.base_kcal, 250);
+        assert.equal(result.payload.specials['Taurine (mg)'], '<0.01 mg');
+        assert.equal(result.payload.specials['Calcium HMB (g)'], '0.220');
+        assert.equal(result.payload.specials['Calcium HMB (mg)'], '220');
+        assert.equal(result.protoValue, '2');
+        assert.equal(result.payload.vitamins['Vitamin C (mg)'], '0');
+        assert.equal(result.payload.vitamins['New ingredient (mg)'], '1,000 mg');
+        assert.equal(result.payload.macros['Protein (g)'], '10.50');
+        assert.deepEqual(Object.keys(result.payload.minerals), []);
+        assert.ok(result.reopened.specials.includes('Taurine (mg)'));
+        assert.ok(!result.reopened.macros.includes('Taurine (mg)'));
+    });
+});
+
+test('nutrient routing rejects duplicate keys across groups without losing conflicting source values', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        const result = await page.evaluate(async () => {
+            const code = allEnteralDrugs[0].drug_code;
+            nutrientsData[code] = { base_kcal: 250, macros: { Same: '1' }, specials: { Same: '2' } };
+            openAdminModal(code, 'Product');
+            const before = [...document.querySelectorAll('#admin-modal .json-item .val-input')].map(input => input.value);
+            await saveNutrientData();
+            const writesAfterConflict = window.__writes.length;
+            document.getElementById('admin-macros-list').replaceChildren();
+            addJsonItem('admin-vitamins-list', 'Same', '3');
+            addJsonItem('admin-minerals-list', 'Same', '4');
+            await saveNutrientData();
+            return { before, writesAfterConflict, writes: window.__writes.length, open: document.getElementById('admin-modal').style.display,
+                draft: [...document.querySelectorAll('#admin-modal .val-input')].map(input => input.value) };
+        });
+        assert.deepEqual(result.before, ['1', '2']);
+        assert.equal(result.writesAfterConflict, 0); assert.equal(result.writes, 0);
+        assert.equal(result.open, 'block'); assert.deepEqual(result.draft, ['3', '4']);
+    });
+});

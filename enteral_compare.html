@@ -256,6 +256,7 @@
                 <div id="admin-basis-change-warning" role="status" style="display:none; background:#fff7ed; border:2px solid #f59e0b; color:#92400e; padding:10px; border-radius:6px; margin-top:10px;"></div>
             </div>
 
+            <p style="font-size:0.85rem; color:#475569;">ทุกช่องเลือกชื่อสารอาหารได้จากรายการทั้งหมด เมื่อบันทึกจะจัดเข้ากลุ่มตามที่ตั้งไว้ ชื่อใหม่ที่ยังไม่มีกลุ่มจะอยู่ในกลุ่มที่กดเพิ่ม</p>
             <div class="json-group">
                 <div style="font-weight:bold; margin-bottom:10px; color:#c2410c;">🥩 Macronutrients (คาร์บ/โปรตีน/ไขมัน)</div>
                 <div id="admin-macros-list"></div>
@@ -853,22 +854,13 @@
         // 🛠️ ฝั่ง Admin: จัดการข้อมูล JSONB และระบบ Suggestion
         // ----------------------------------------------------------------
         function updateSuggestionLists() {
-            const getKeys = (category) => {
-                const keys = new Set();
-                Object.values(nutrientsData).forEach(nutri => {
-                    if (nutri && nutri[category]) {
-                        Object.keys(nutri[category]).forEach(k => keys.add(k));
-                    }
-                });
-                return Array.from(keys).sort();
-            };
+            const keys = new Set([...nutrientCatalog().keys(), ...Object.keys(rankData), ...Object.keys(nutrientGroups)]);
+            const options = [...keys].sort((a, b) => a.localeCompare(b)).map(key => `<option value="${encodeHTML(key)}"></option>`).join('');
+            nutrientCategories.forEach(cat => setHTML(document.getElementById('dl-' + cat.key), options));
+        }
 
-            const buildOptions = (keys) => keys.map(k => `<option value="${encodeHTML(k)}">`).join('');
-
-            setHTML(document.getElementById('dl-macros'), buildOptions(getKeys('macros')));
-            setHTML(document.getElementById('dl-vitamins'), buildOptions(getKeys('vitamins')));
-            setHTML(document.getElementById('dl-minerals'), buildOptions(getKeys('minerals')));
-            setHTML(document.getElementById('dl-specials'), buildOptions(getKeys('specials')));
+        function nutrientDestination(key, catalog, fallback) {
+            return validNutrientCategory(nutrientGroups[key]) ? nutrientGroups[key] : catalog.get(key) || fallback;
         }
 
         function openAdminModal(code, name) {
@@ -881,10 +873,18 @@
             updateSuggestionLists();
             updateNutrientBasisNotice();
             
-            buildAdminJsonList('admin-macros-list', nutri.macros || {});
-            buildAdminJsonList('admin-vitamins-list', nutri.vitamins || {});
-            buildAdminJsonList('admin-minerals-list', nutri.minerals || {});
-            buildAdminJsonList('admin-specials-list', nutri.specials || {});
+            const catalog = nutrientCatalog();
+            const groupedEntries = new Map(nutrientCategories.map(cat => [cat.key, []]));
+            nutrientCategories.forEach(source => Object.entries(nutri[source.key] || {}).forEach(([key, value]) => {
+                // Keep conflicting duplicate source entries visible for correction; never overwrite one.
+                groupedEntries.get(nutrientDestination(key, catalog, source.key)).push([key, value]);
+            }));
+            nutrientCategories.forEach(cat => {
+                const containerId = 'admin-' + cat.key + '-list';
+                setHTML(document.getElementById(containerId), '');
+                groupedEntries.get(cat.key).sort(([a], [b]) => (rankData[a] ?? 99) - (rankData[b] ?? 99) || a.localeCompare(b))
+                    .forEach(([key, value]) => addJsonItem(containerId, key, value));
+            });
 
             document.getElementById('admin-modal').style.display = 'block';
         }
@@ -956,6 +956,21 @@
             return obj;
         }
 
+        function collectAdminNutrients() {
+            const groups = Object.fromEntries(nutrientCategories.map(cat => [cat.key, Object.create(null)]));
+            const catalog = nutrientCatalog();
+            const seen = new Set();
+            nutrientCategories.forEach(source => {
+                const entries = extractJsonData('admin-' + source.key + '-list');
+                Object.entries(entries).forEach(([key, value]) => {
+                    if (seen.has(key)) throw new Error(`ชื่อสารอาหารซ้ำต่างกลุ่ม: ${key} กรุณาให้เหลือรายการเดียวก่อนบันทึก`);
+                    seen.add(key);
+                    groups[nutrientDestination(key, catalog, source.key)][key] = value;
+                });
+            });
+            return groups;
+        }
+
         async function saveNutrientData() {
             const code = document.getElementById('admin-drug-code').value;
             const baseKcal = Number(document.getElementById('admin-base-kcal').value);
@@ -972,10 +987,7 @@
                 payload = {
                     drug_code: code,
                     ...(nutrientBasisAvailable ? { base_kcal: baseKcal } : {}),
-                    macros: extractJsonData('admin-macros-list'),
-                    vitamins: extractJsonData('admin-vitamins-list'),
-                    minerals: extractJsonData('admin-minerals-list'),
-                    specials: extractJsonData('admin-specials-list'),
+                    ...collectAdminNutrients(),
                     updated_at: new Date().toISOString()
                 };
             } catch (error) { return alert(error.message); }
