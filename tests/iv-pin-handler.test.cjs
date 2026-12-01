@@ -53,13 +53,15 @@ test('PIN verification issues read access only, and tokens reject tampering, exp
     await call({action:'set',pin:'87654321'},'Bearer valid');
     const wrong=await call({action:'verify',pin:'12345678'});assert.equal(wrong.status,401);assert.equal(wrong.data.token,undefined);
     const correct=await call({action:'verify',pin:'87654321'});assert.equal(correct.data.allowed,true);
-    assert.equal(correct.data.expires_at,state.now+8*60*60*1000);
+    assert.equal(correct.data.expires_at,state.now+30*24*60*60*1000);
     assert.equal(correct.data.access_token,undefined);assert.equal(correct.data.role,undefined);
     assert.deepEqual((await call({action:'check',token:correct.data.token})).data,{allowed:true});
     assert.equal((await call({action:'check',token:correct.data.token+'tampered'})).data.allowed,false);
-    state.now+=8*60*60*1000+1;
+    state.now+=29*24*60*60*1000;
+    assert.equal((await call({action:'check',token:correct.data.token})).data.allowed,true);
+    state.now+=24*60*60*1000+1;
     assert.equal((await call({action:'check',token:correct.data.token})).data.allowed,false);
-    state.now-=8*60*60*1000+1; state.config.version='new-version';
+    state.now-=30*24*60*60*1000+1; state.config.version='new-version';
     assert.equal((await call({action:'check',token:correct.data.token})).data.allowed,false);
     await call({action:'disable'},'Bearer valid');
     assert.equal((await call({action:'verify',pin:'87654321'})).data.allowed,false);

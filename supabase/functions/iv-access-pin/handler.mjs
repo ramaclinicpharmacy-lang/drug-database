@@ -1,6 +1,6 @@
 const encoder = new TextEncoder();
 const ITERATIONS = 600000;
-const SESSION_MS = 8 * 60 * 60 * 1000;
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const hex = bytes => [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2,'0')).join('');
 const unhex = text => Uint8Array.from(text.match(/../g) || [], s => parseInt(s,16));
 const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');

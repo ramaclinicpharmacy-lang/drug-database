@@ -20,7 +20,7 @@ before(async () => {
 after(async () => { await browser?.close(); });
 
 async function openPage(file, run, fixtureOptions = {}) {
-    const page = await browser.newPage();
+    const page = await browser.newPage(fixtureOptions.storageState ? { storageState: fixtureOptions.storageState } : {});
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -99,7 +99,7 @@ async function openPage(file, run, fixtureOptions = {}) {
                 if (window.__pinDeferred) return new Promise(resolve => window.__finishPin = resolve);
                 if (window.__pinFail) return Promise.resolve(Response.json({error:'<img src=x onerror="window.__xss=1"> PIN ไม่ถูกต้อง'},{status:429}));
                 const valid = payload.pin === '87654321';
-                const result = payload.action === 'verify' ? valid ? {allowed:true,token:'synthetic-session-token',expires_at:Date.now()+28800000} : {error:'PIN ไม่ถูกต้อง'}
+                const result = payload.action === 'verify' ? valid ? {allowed:true,token:'synthetic-session-token',expires_at:Date.now()+30*24*60*60*1000} : {error:'PIN ไม่ถูกต้อง'}
                     : payload.action === 'check' ? {allowed:window.__pinValid} : {enabled:payload.action==='set'};
                 return Promise.resolve(Response.json(result,{status:payload.action==='verify'&&!valid?401:200}));
             }
@@ -2341,14 +2341,14 @@ test('IV guest PIN entry handles errors, grants read access, restores on refresh
         assert.equal(await page.locator('#main-layout').isVisible(),true);
         assert.equal(await page.locator('#btn-iv-pin-settings').isVisible(),false);
         assert.equal(await page.evaluate(()=>ivCanEditOrder),false);
-        const storage=await page.evaluate(()=>sessionStorage.getItem(IV_PIN_STORAGE));
+        const storage=await page.evaluate(()=>localStorage.getItem(IV_PIN_STORAGE));
         assert.ok(storage.includes('synthetic-session-token')); assert.ok(!storage.includes('87654321'));
         await page.reload(); await page.waitForFunction(()=>allDrugNames.length>0);
         assert.equal(await page.evaluate(()=>window.__geoCalls),0);
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].payload.action),'check');
         await page.evaluate(async()=>{ pinGrant({token:'expired',expires_at:Date.now()-1}); window.__geoMode='outside'; await checkLocationAndInit(); });
         assert.equal(await page.locator('#main-layout').isVisible(),false);
-        assert.equal(await page.evaluate(()=>sessionStorage.getItem(IV_PIN_STORAGE)),null);
+        assert.equal(await page.evaluate(()=>localStorage.getItem(IV_PIN_STORAGE)),null);
     },{ivSignedOut:true,geoMode:'outside'});
 });
 
@@ -2390,4 +2390,55 @@ test('IV PIN retries are bounded per submission and stale approval cannot overri
         await page.evaluate(async()=>{await openIvPinModal('settings');await submitIvPin(true);});
         assert.equal(await page.evaluate(()=>window.__pinRequests.some(req=>['set','disable'].includes(req.payload.action))),false);
     },{ivSignedOut:true,geoMode:'outside'});
+});
+
+
+test('IV remembered PIN survives a new browser context without GPS or editor rights', async () => {
+    let storageState;
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => window.__geoCalls === 1);
+        await page.evaluate(async () => {
+            await openIvPinModal();
+            document.getElementById('iv-pin-value').value = '87654321';
+            await submitIvPin();
+        });
+        await page.waitForFunction(() => allDrugNames.length > 0);
+        storageState = await page.context().storageState();
+        assert.equal(await page.evaluate(() => sessionStorage.getItem(IV_PIN_STORAGE)), null);
+    }, {ivSignedOut:true, geoMode:'denied'});
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => allDrugNames.length > 0);
+        assert.equal(await page.evaluate(() => window.__geoCalls), 0);
+        assert.equal(await page.evaluate(() => ivCanEditOrder), false);
+        assert.equal(await page.evaluate(() => window.__pinRequests[0].payload.action), 'check');
+        await page.evaluate(async () => { window.__pinValid = false; await checkLocationAndInit(); });
+        assert.equal(await page.locator('#main-layout').isVisible(), false);
+        assert.equal(await page.evaluate(() => localStorage.getItem(IV_PIN_STORAGE)), null);
+    }, {ivSignedOut:true, geoMode:'denied', storageState});
+});
+
+test('IV PIN migrates old tab grants, rejects corrupt storage and falls back to memory when storage is blocked', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => window.__geoCalls === 1);
+        await page.evaluate(async () => {
+            sessionStorage.setItem(IV_PIN_STORAGE, JSON.stringify({ token: 'legacy', expires_at: Date.now()+3600000 }));
+            await checkLocationAndInit();
+        });
+        assert.equal(await page.locator('#main-layout').isVisible(), true);
+        assert.equal(await page.evaluate(() => sessionStorage.getItem(IV_PIN_STORAGE)), null);
+        assert.ok(await page.evaluate(() => localStorage.getItem(IV_PIN_STORAGE)));
+        await page.evaluate(async () => {
+            localStorage.setItem(IV_PIN_STORAGE, '{broken');
+            ivPinGrant = null;
+            await checkLocationAndInit();
+        });
+        assert.equal(await page.locator('#main-layout').isVisible(), false);
+        await page.evaluate(async () => {
+            Object.defineProperty(window, 'localStorage', { get() { throw new Error('Blocked'); } });
+            pinGrant({ token: 'memory', expires_at: Date.now()+3600000 });
+            await checkLocationAndInit();
+        });
+        assert.equal(await page.locator('#main-layout').isVisible(), true);
+        assert.equal(await page.evaluate(() => ivCanEditOrder), false);
+    }, {ivSignedOut:true, geoMode:'denied'});
 });

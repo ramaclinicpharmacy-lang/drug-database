@@ -113,7 +113,7 @@
 <div id="iv-pin-modal" role="dialog" aria-modal="true" aria-labelledby="iv-pin-title" style="display:none; position:fixed; inset:0; z-index:10001; background:rgba(0,0,0,.45); align-items:center; justify-content:center;">
     <form id="iv-pin-form" onsubmit="event.preventDefault(); submitIvPin();" style="box-sizing:border-box; background:white; border-radius:12px; padding:24px; width:440px; max-width:94%; max-height:90vh; overflow:auto;">
         <h3 id="iv-pin-title">🔢 PIN เข้าใช้งาน</h3>
-        <p id="iv-pin-help">กรอก PIN ตัวเลข 8–12 หลัก เพื่อเข้าใช้งานได้ 8 ชั่วโมง โดยไม่มีสิทธิ์แก้ไขข้อมูล</p>
+        <p id="iv-pin-help">กรอก PIN ตัวเลข 8–12 หลัก ระบบจะจดจำเบราว์เซอร์นี้ 30 วัน โดยไม่มีสิทธิ์แก้ไขข้อมูล</p>
         <p id="iv-pin-status" role="status" aria-live="polite"></p>
         <label style="display:block; margin-bottom:12px;">PIN<input id="iv-pin-value" type="password" inputmode="numeric" pattern="[0-9]{8,12}" minlength="8" maxlength="12" required autocomplete="off" class="form-control" style="box-sizing:border-box; width:100%;"></label>
         <label id="iv-pin-confirm-group" hidden style="margin-bottom:12px;">ยืนยัน PIN ใหม่<input id="iv-pin-confirm" type="password" inputmode="numeric" maxlength="12" autocomplete="off" class="form-control" style="box-sizing:border-box; width:100%;"></label>
@@ -1375,14 +1375,27 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
     let ivPinBusy = false;
     let ivPinGrant = null;
     let ivPinTimer = null;
+    let ivPinStorageUsable = true;
     const IV_PIN_STORAGE = 'rama-iv-pin-access-v1';
 
     function pinGrant(value) {
         if (arguments.length) {
             ivPinGrant = value;
-            try { value ? sessionStorage.setItem(IV_PIN_STORAGE, JSON.stringify(value)) : sessionStorage.removeItem(IV_PIN_STORAGE); } catch (_) {}
-        } else if (!ivPinGrant) {
-            try { ivPinGrant = JSON.parse(sessionStorage.getItem(IV_PIN_STORAGE)); } catch (_) {}
+            // Persist the signed grant, never the PIN. Keep memory access if storage is blocked.
+            try { value ? localStorage.setItem(IV_PIN_STORAGE, JSON.stringify(value)) : localStorage.removeItem(IV_PIN_STORAGE); } catch (_) { ivPinStorageUsable = false; }
+            try { sessionStorage.removeItem(IV_PIN_STORAGE); } catch (_) {}
+        } else {
+            // Read storage afresh so removal in another tab also takes effect.
+            if (ivPinStorageUsable) {
+                try { ivPinGrant = JSON.parse(localStorage.getItem(IV_PIN_STORAGE)); } catch (_) { ivPinStorageUsable = false; }
+            }
+            if (!ivPinGrant) {
+                // Preserve existing short-lived grants after upgrading the page.
+                try {
+                    const legacy = JSON.parse(sessionStorage.getItem(IV_PIN_STORAGE));
+                    if (legacy) pinGrant(legacy);
+                } catch (_) {}
+            }
         }
         return ivPinGrant;
     }
@@ -1433,8 +1446,8 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         const settings = mode === 'settings';
         document.getElementById('iv-pin-title').textContent = settings ? '🔢 ตั้งค่า PIN กลาง' : '🔢 เข้าใช้งานด้วย PIN';
         document.getElementById('iv-pin-help').textContent = settings
-            ? 'ตั้ง PIN ตัวเลข 8–12 หลัก สำหรับเข้าใช้งาน 8 ชั่วโมง การเปลี่ยนหรือปิด PIN จะยกเลิกสิทธิ์เดิมเมื่อตรวจสิทธิ์ครั้งถัดไป (ไม่เกิน 5 นาที)'
-            : 'กรอก PIN ตัวเลข 8–12 หลัก เพื่อเข้าใช้งานได้ 8 ชั่วโมง การแก้ไขข้อมูลยังต้องเข้าสู่ระบบ';
+            ? 'ตั้ง PIN ตัวเลข 8–12 หลัก สำหรับจดจำเบราว์เซอร์ 30 วัน การเปลี่ยนหรือปิด PIN จะยกเลิกสิทธิ์เดิมเมื่อตรวจสิทธิ์ครั้งถัดไป (ไม่เกิน 5 นาที)'
+            : 'กรอก PIN ตัวเลข 8–12 หลัก ระบบจะจดจำเบราว์เซอร์นี้ 30 วัน แม้ปิดแล้วเปิดใหม่ การแก้ไขข้อมูลยังต้องเข้าสู่ระบบ';
         document.getElementById('iv-pin-confirm-group').hidden = !settings;
         document.getElementById('iv-pin-confirm').required = settings;
         document.getElementById('iv-pin-disable').hidden = !settings;
