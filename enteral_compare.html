@@ -36,6 +36,12 @@
         
         .modal { display: none; position: fixed; z-index: 100; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); }
         .modal-content { background: white; margin: 5% auto; padding: 25px; border-radius: 12px; width: 90%; max-width: 650px; max-height: 85vh; overflow-y: auto; }
+        #rank-modal .modal-content { display:flex; flex-direction:column; overflow:hidden; }
+        #rank-modal .modal-content > :not(#rank-list-container) { flex-shrink:0; }
+        #rank-save-status:empty { display:none; }
+        #rank-group-targets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+        .rank-group-target { box-sizing:border-box; min-height:64px; padding:10px; border:2px dashed; border-radius:8px; font-weight:bold; font-size:0.85rem; display:flex; flex-direction:column; justify-content:center; overflow-wrap:anywhere; }
+        .rank-group-target.drag-over { outline:3px solid #2563eb; outline-offset:-3px; box-shadow:0 0 0 3px #bfdbfe; }
         
         .json-group { background: #f8fafc; border: 1px solid #e2e8f0; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
         .json-item { display: flex; gap: 10px; margin-bottom: 10px; }
@@ -286,12 +292,13 @@
     <div id="rank-modal" class="modal">
         <div class="modal-content" style="box-sizing:border-box; width:calc(100% - 24px); max-width:550px; max-height:92vh; margin:4vh auto;">
             <h3 style="margin-top:0; color:#d97706;">🔢 ตั้งค่าลำดับการแสดงผลสารอาหาร (Ranking)</h3>
-            <p style="font-size:0.85rem; color:gray;">ลากเพื่อเรียงลำดับหรือย้ายข้ามกลุ่มได้ หรือเลือกกลุ่มจากช่องข้างชื่อสารอาหาร แล้วกดบันทึก การตั้งค่านี้ใช้ร่วมกันในตารางเปรียบเทียบทุกสูตร โดยคงค่าปริมาณ หน่วย และข้อมูลต้นฉบับไว้</p>
+            <p style="font-size:0.85rem; color:gray;">ลากเพื่อเรียงลำดับหรือย้ายกลุ่ม แล้วกดบันทึก ใช้ร่วมกันทุกสูตร โดยคงค่าปริมาณและหน่วยต้นฉบับไว้</p>
             <p id="rank-save-status" role="status" aria-live="polite" style="color:#b91c1c;"></p>
             
-            <input type="text" id="search-rank-input" placeholder="🔍 ค้นหาสารอาหาร..." style="width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 15px;" onkeyup="filterRankList()">
-            
-            <div id="rank-list-container" style="max-height: 400px; overflow-y: auto; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px;">
+            <input type="text" id="search-rank-input" placeholder="🔍 ค้นหาสารอาหาร..." style="box-sizing:border-box; width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:15px;" onkeyup="filterRankList()">
+            <div style="font-size:0.85rem; color:#475569; margin-bottom:6px;">ลากสารอาหารมาวางที่กลุ่มด้านล่างเพื่อย้ายกลุ่ม</div>
+            <div id="rank-group-targets" role="group" aria-label="กลุ่มสำหรับวางสารอาหาร"></div>
+            <div id="rank-list-container" style="flex:1 1 auto; min-height:100px; max-height:400px; overflow-y:auto; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px;">
                 <!-- แถวสารอาหารสำหรับจัด Rank จะถูกสร้างที่นี่ -->
             </div>
             
@@ -1044,6 +1051,26 @@
                 </div>`;
             }).join('');
             setHTML(container, html);
+            const targets = document.getElementById('rank-group-targets');
+            setHTML(targets, nutrientCategories.map(cat => `<div class="rank-group-target" data-target-category="${encodeHTML(cat.key)}" style="color:${encodeHTML(cat.color)}; background:${encodeHTML(cat.bg)}; border-color:${encodeHTML(cat.border)};">${encodeHTML(cat.name)}<small class="rank-group-count" style="font-weight:normal;"></small></div>`).join(''));
+            targets.querySelectorAll('.rank-group-target').forEach(target => {
+                target.addEventListener('dragover', event => {
+                    if (rankingSaving || !container.querySelector('.rank-item.dragging')) return;
+                    event.preventDefault();
+                    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+                    target.classList.add('drag-over');
+                });
+                target.addEventListener('dragleave', event => {
+                    if (!target.contains(event.relatedTarget)) target.classList.remove('drag-over');
+                });
+                target.addEventListener('drop', event => {
+                    event.preventDefault(); target.classList.remove('drag-over');
+                    const item = container.querySelector('.rank-item.dragging');
+                    if (!item || rankingSaving || !isAdmin) return;
+                    container.querySelector(`[data-category="${target.dataset.targetCategory}"]`).appendChild(item);
+                    updateRankNumbers(); filterRankList();
+                });
+            });
             container.querySelectorAll('.rank-item').forEach(item => {
                 item.addEventListener('dragstart', event => {
                     if (rankingSaving) { event.preventDefault(); return; }
@@ -1056,6 +1083,7 @@
                 });
                 item.addEventListener('dragend', () => {
                     item.classList.remove('dragging'); item.style.opacity = '1';
+                    targets.querySelectorAll('.drag-over').forEach(target => target.classList.remove('drag-over'));
                     updateRankNumbers(); filterRankList();
                 });
                 item.querySelector('.rank-category-select').addEventListener('change', event => {
@@ -1093,6 +1121,8 @@
                     item.querySelector('.rank-input').value = index + 1;
                     item.querySelector('.rank-category-select').value = zone.dataset.category;
                 });
+                const count = document.querySelector(`#rank-group-targets [data-target-category="${zone.dataset.category}"] .rank-group-count`);
+                if (count) count.textContent = zone.querySelectorAll('.rank-item').length + ' รายการ';
             });
         }
 

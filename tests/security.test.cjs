@@ -2021,6 +2021,7 @@ async function setupNutrientGroups(page) {
 
 test('nutrient ranking drags into an empty group, saves all groups atomically and reloads without changing label values', async () => {
     await openPage('enteral_compare', async page => {
+        await page.setViewportSize({ width: 1280, height: 1000 });
         await setupNutrientGroups(page);
         assert.equal(await page.locator('.rank-dropzone').count(), 4);
         const item = page.locator('.rank-item').filter({ has: page.getByText('Taurine (mg)', { exact: true }) });
@@ -2106,3 +2107,33 @@ test('nutrient display combines matching keys from different source groups acros
         assert.equal(await page.locator('#rank-modal').isVisible(), false);
     });
 });
+
+for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    test(`nutrient group targets stay large and visible during filtered dragging at ${viewport.width}px`, async () => {
+        await openPage('enteral_compare', async page => {
+            await page.setViewportSize(viewport);
+            await setupNutrientGroups(page);
+            await page.locator('#search-rank-input').fill('tau');
+            await page.evaluate(() => filterRankList());
+            const targets = page.locator('.rank-group-target');
+            assert.equal(await targets.count(), 4);
+            const before = await targets.evaluateAll(elements => elements.map(element => {
+                const rect = element.getBoundingClientRect();
+                return { top: rect.top, bottom: rect.bottom, height: rect.height, right: rect.right };
+            }));
+            assert.ok(before.every(rect => rect.height >= 64 && rect.top >= 0 && rect.bottom <= viewport.height && rect.right <= viewport.width));
+            const item = page.locator('.rank-item').filter({ has: page.getByText('Taurine (mg)', { exact: true }) });
+            await item.scrollIntoViewIfNeeded();
+            const target = page.locator('.rank-group-target[data-target-category="specials"]');
+            await item.dragTo(target, { sourcePosition: { x: 12, y: 12 } });
+            assert.equal(await item.locator('select').inputValue(), 'specials');
+            assert.equal(await page.locator('.rank-dropzone[data-category="specials"] .rank-item').count(), 1);
+            assert.match(await target.textContent(), /1 รายการ/);
+            assert.equal(await page.locator('.rank-group-target.drag-over').count(), 0);
+            assert.equal(await page.locator('#search-rank-input').inputValue(), 'tau');
+            assert.equal(await page.evaluate(() => window.__rankCalls), 0, 'dragging only changes the draft');
+            const after = await targets.evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top));
+            assert.deepEqual(after, before.map(rect => rect.top), 'scrolling the list never hides destination groups');
+        });
+    });
+}
