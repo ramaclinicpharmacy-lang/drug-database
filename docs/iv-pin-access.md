@@ -1,6 +1,6 @@
 # Shared PIN for IV compatibility
 
-The location overlay includes **เข้าใช้งานด้วย PIN**. Verified, non-anonymous account holders see **ตั้งค่า PIN** in the IV navigation and can set/replace an 8–12 digit PIN or disable it. This follows the project's existing policy that all provisioned accounts are editors. No default PIN is seeded. A successful PIN grants page access only; it does not create a Supabase login or grant database writes/editor controls.
+The location overlay includes **เข้าใช้งานด้วย PIN**. Verified, non-anonymous account holders see **ตั้งค่า PIN** in the IV navigation and can set/replace a 4 digit PIN or disable it. This follows the project's existing policy that all provisioned accounts are editors. No default PIN is seeded. A successful PIN grants page access only; it does not create a Supabase login or grant database writes/editor controls.
 
 The browser sends PINs over HTTPS to `iv-access-pin`; it never receives the stored hash or salt. The server derives a PBKDF2-HMAC-SHA256 hash (600,000 iterations, fresh 128-bit salt). Settings changes require an access token verified against Supabase Auth's `/user` endpoint; anonymous sign-ins are rejected. The supplied actor ID is ignored in favor of the verified account. Atomic settings updates record the actor UUID and action in `iv_pin_audit`, without PIN/hash values in the audit trail.
 
@@ -16,7 +16,7 @@ This extends the existing page gate; existing public clinical reads and database
 
 The migration `supabase/migrations/20261201123720_iv_access_pin.sql` has been applied to the project's Supabase database. The `iv-access-pin` Edge Function is deployed with `verify_jwt=false`; it implements guest PIN authentication and independently verifies account JWTs for settings changes. The initial setting is disabled and no PIN is seeded. Table RLS is enabled, and public/authenticated roles cannot read the settings or invoke settings mutations directly.
 
-Merge/deploy the page from this PR. Then sign in with an existing account, open **ตั้งค่า PIN**, and choose an 8–12 digit PIN privately in the website. Guests can select **เข้าใช้งานด้วย PIN** on the location overlay, including when location permission is denied or unavailable. Do not put the PIN in the repository, chat or deployment logs.
+Merge/deploy the page from this PR. Then sign in with an existing account, open **ตั้งค่า PIN**, and choose a 4 digit PIN privately in the website. Guests can select **เข้าใช้งานด้วย PIN** on the location overlay, including when location permission is denied or unavailable. Do not put the PIN in the repository, chat or deployment logs.
 
 The remembered grant lasts 30 days from successful PIN entry, including browser restarts, in the same browser/profile and website origin. It does not renew itself on checks. Clearing site data, using private browsing or a different browser requires PIN entry again. Existing sessionStorage grants migrate to localStorage with their original expiry. If storage is blocked, access lasts in page memory only. PIN changes/disable revoke earlier grants at the next server check (within five minutes while the page is active). Cached grants still need an online server check before access is restored.
 

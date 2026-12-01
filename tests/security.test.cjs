@@ -98,7 +98,7 @@ async function openPage(file, run, fixtureOptions = {}) {
                 window.__pinRequests.push({ payload, authorization: options.headers.Authorization });
                 if (window.__pinDeferred) return new Promise(resolve => window.__finishPin = resolve);
                 if (window.__pinFail) return Promise.resolve(Response.json({error:'<img src=x onerror="window.__xss=1"> PIN ไม่ถูกต้อง'},{status:429}));
-                const valid = payload.pin === '87654321';
+                const valid = payload.pin === '8765';
                 const result = payload.action === 'verify' ? valid ? {allowed:true,token:'synthetic-session-token',expires_at:Date.now()+30*24*60*60*1000} : {error:'PIN ไม่ถูกต้อง'}
                     : payload.action === 'check' ? {allowed:window.__pinValid} : {enabled:payload.action==='set'};
                 return Promise.resolve(Response.json(result,{status:payload.action==='verify'&&!valid?401:200}));
@@ -2331,18 +2331,18 @@ test('IV guest PIN entry handles errors, grants read access, restores on refresh
         await page.getByRole('button',{name:'🔢 เข้าใช้งานด้วย PIN',exact:true}).click();
         assert.equal(await page.locator('#iv-pin-confirm-group').isVisible(),false);
         assert.equal(await page.locator('#iv-pin-value').getAttribute('type'),'password');
-        await page.locator('#iv-pin-value').fill('12345678'); await page.locator('#iv-pin-submit').click();
+        await page.locator('#iv-pin-value').fill('1234'); await page.locator('#iv-pin-submit').click();
         await page.waitForFunction(()=>!ivPinBusy);
         assert.match(await page.locator('#iv-pin-status').textContent(),/PIN ไม่ถูกต้อง/);
         assert.equal(await page.locator('#iv-pin-value').inputValue(),'');
         assert.equal(await page.locator('#main-layout').isVisible(),false);
-        await page.locator('#iv-pin-value').fill('87654321'); await page.locator('#iv-pin-submit').click();
+        await page.locator('#iv-pin-value').fill('8765'); await page.locator('#iv-pin-submit').click();
         await page.waitForFunction(()=>allDrugNames.length>0 && !ivPinBusy);
         assert.equal(await page.locator('#main-layout').isVisible(),true);
         assert.equal(await page.locator('#btn-iv-pin-settings').isVisible(),false);
         assert.equal(await page.evaluate(()=>ivCanEditOrder),false);
         const storage=await page.evaluate(()=>localStorage.getItem(IV_PIN_STORAGE));
-        assert.ok(storage.includes('synthetic-session-token')); assert.ok(!storage.includes('87654321'));
+        assert.ok(storage.includes('synthetic-session-token')); assert.ok(!storage.includes('8765'));
         await page.reload(); await page.waitForFunction(()=>allDrugNames.length>0);
         assert.equal(await page.evaluate(()=>window.__geoCalls),0);
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].payload.action),'check');
@@ -2356,11 +2356,11 @@ test('IV verified accounts can configure or disable PIN and confirmation mismatc
     await openPage('iv_compat',async page=>{
         await page.waitForFunction(()=>allDrugNames.length>0);
         await page.locator('#btn-iv-pin-settings').click();
-        await page.locator('#iv-pin-value').fill('87654321');await page.locator('#iv-pin-confirm').fill('12345678');
+        await page.locator('#iv-pin-value').fill('8765');await page.locator('#iv-pin-confirm').fill('1234');
         await page.locator('#iv-pin-submit').click();
         assert.match(await page.locator('#iv-pin-status').textContent(),/ไม่ตรงกัน/);
         assert.equal(await page.evaluate(()=>window.__pinRequests.length),0);
-        await page.locator('#iv-pin-confirm').fill('87654321');await page.locator('#iv-pin-submit').click();
+        await page.locator('#iv-pin-confirm').fill('8765');await page.locator('#iv-pin-submit').click();
         await page.waitForFunction(()=>!ivPinBusy && window.__pinRequests.length===1);
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].payload.action),'set');
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].authorization),'Bearer synthetic-access-token');
@@ -2374,7 +2374,7 @@ test('IV verified accounts can configure or disable PIN and confirmation mismatc
 test('IV PIN retries are bounded per submission and stale approval cannot override a later denied check',async()=>{
     await openPage('iv_compat',async page=>{
         await page.waitForFunction(()=>window.__geoCalls===1);
-        await page.evaluate(async()=>{await openIvPinModal();document.getElementById('iv-pin-value').value='87654321';window.__pinDeferred=true;window.__pinSubmit=submitIvPin();});
+        await page.evaluate(async()=>{await openIvPinModal();document.getElementById('iv-pin-value').value='8765';window.__pinDeferred=true;window.__pinSubmit=submitIvPin();});
         await page.waitForFunction(()=>typeof window.__finishPin==='function');
         await page.evaluate(()=>submitIvPin());assert.equal(await page.evaluate(()=>window.__pinRequests.length),1);
         await page.evaluate(async()=>{
@@ -2383,7 +2383,7 @@ test('IV PIN retries are bounded per submission and stale approval cannot overri
         });
         assert.equal(await page.locator('#main-layout').isVisible(),false);
         assert.equal(await page.evaluate(()=>pinGrant()),null);
-        await page.evaluate(async()=>{window.__pinDeferred=false;await openIvPinModal();window.__pinFail=true;document.getElementById('iv-pin-value').value='87654321';await submitIvPin();});
+        await page.evaluate(async()=>{window.__pinDeferred=false;await openIvPinModal();window.__pinFail=true;document.getElementById('iv-pin-value').value='8765';await submitIvPin();});
         assert.equal(await page.locator('#iv-pin-status img').count(),0);
         assert.match(await page.locator('#iv-pin-status').textContent(),/PIN ไม่ถูกต้อง/);
         assert.equal(await page.locator('#iv-pin-value').inputValue(),'');
@@ -2399,7 +2399,7 @@ test('IV remembered PIN survives a new browser context without GPS or editor rig
         await page.waitForFunction(() => window.__geoCalls === 1);
         await page.evaluate(async () => {
             await openIvPinModal();
-            document.getElementById('iv-pin-value').value = '87654321';
+            document.getElementById('iv-pin-value').value = '8765';
             await submitIvPin();
         });
         await page.waitForFunction(() => allDrugNames.length > 0);

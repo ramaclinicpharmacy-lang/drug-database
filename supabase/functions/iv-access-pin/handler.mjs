@@ -47,7 +47,7 @@ export function createPinHandler({supabaseUrl, serviceKey, fetchImpl=fetch, cryp
                 const user=await verifiedEditor(req);
                 if(!user) return reply({error:'กรุณาเข้าสู่ระบบด้วยบัญชีที่มีสิทธิ์แก้ไข'},401);
                 if(data.action==='disable') return reply(await rest('rpc/iv_pin_update',{p_enabled:false,p_hash:null,p_salt:null,p_actor:user.id}));
-                if(typeof data.pin!=='string'||!/^\d{8,12}$/.test(data.pin)) return reply({error:'PIN ต้องเป็นตัวเลข 8–12 หลัก'},400);
+                if(typeof data.pin!=='string'||!/^\d{4}$/.test(data.pin)) return reply({error:'PIN ต้องเป็นตัวเลข 4 หลัก'},400);
                 const salt=hex(cryptoImpl.getRandomValues(new Uint8Array(16)));
                 const pinHash=await derive(data.pin,salt);
                 return reply(await rest('rpc/iv_pin_update',{p_enabled:true,p_hash:pinHash,p_salt:salt,p_actor:user.id}));
@@ -67,7 +67,7 @@ export function createPinHandler({supabaseUrl, serviceKey, fetchImpl=fetch, cryp
                     return reply({allowed},allowed?200:401);
                 } catch { return reply({allowed:false},401); }
             }
-            if(typeof data.pin!=='string'||!/^\d{8,12}$/.test(data.pin)) return reply({allowed:false,error:'กรุณากรอก PIN ตัวเลข 8–12 หลัก'},400);
+            if(typeof data.pin!=='string'||!/^\d{4}$/.test(data.pin)) return reply({allowed:false,error:'กรุณากรอก PIN ตัวเลข 4 หลัก'},400);
             // Client buckets are a throttle hint; the atomic global limit also applies
             // regardless of spoofed headers, clients, or rotating addresses.
             const source=(req.headers.get('x-forwarded-for')||'unknown').slice(0,256);
