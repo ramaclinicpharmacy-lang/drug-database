@@ -1989,3 +1989,120 @@ test('IV guests cannot edit display order', async () => {
         assert.equal(await page.evaluate(() => window.__writes.filter(w => w.table === 'drug_for_iv_compat').length), 0);
     }, { ivSignedOut: true });
 });
+
+async function setupNutrientGroups(page) {
+    await page.waitForFunction(() => allEnteralDrugs.length > 0);
+    await page.evaluate(() => {
+        const code = allEnteralDrugs[0].drug_code;
+        nutrientsData = { [code]: { drug_code: code, base_kcal: 250,
+            macros: { 'Protein (g)': 10, 'L-carnitine (mg)': 25 }, vitamins: {},
+            minerals: { 'Taurine (mg)': 50 }, specials: {} } };
+        rankData = Object.create(null); nutrientGroups = Object.create(null);
+        window.__rankRows = []; window.__rankCalls = 0;
+        window.__nutrientOriginal = JSON.stringify(nutrientsData);
+        const originalFrom = window.__mockClient.from;
+        window.__mockClient.from = table => {
+            if (table !== 'nutrient_ranking') return originalFrom(table);
+            const q = { payload: null, select: () => q, upsert: payload => { q.payload = structuredClone(payload); return q; } };
+            q.then = async (yes, no) => {
+                if (!q.payload) return Promise.resolve({ data: structuredClone(window.__rankRows), error: null }).then(yes, no);
+                window.__rankCalls++;
+                if (window.__rankDeferred) await new Promise(resolve => window.__releaseRank = resolve);
+                if (window.__rankFailure) return Promise.resolve({ data: null, error: { message: '<img src=x onerror="window.__xss=1"> unavailable' } }).then(yes, no);
+                if (window.__rankNoRows) return Promise.resolve({ data: [], error: null }).then(yes, no);
+                window.__rankRows = structuredClone(q.payload);
+                return Promise.resolve({ data: structuredClone(q.payload), error: null }).then(yes, no);
+            };
+            return q;
+        };
+        document.querySelector('.product-cb').checked = true; renderTable(); openRankModal();
+    });
+}
+
+test('nutrient ranking drags into an empty group, saves all groups atomically and reloads without changing label values', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        assert.equal(await page.locator('.rank-dropzone').count(), 4);
+        const item = page.locator('.rank-item').filter({ has: page.getByText('Taurine (mg)', { exact: true }) });
+        const target = page.locator('.rank-dropzone[data-category="specials"]');
+        await target.scrollIntoViewIfNeeded();
+        await item.scrollIntoViewIfNeeded();
+        await item.dragTo(target, { sourcePosition: { x: 12, y: 12 }, targetPosition: { x: 15, y: 15 } });
+        assert.equal(await target.locator('.rank-item').count(), 1);
+        assert.equal(await item.locator('select').inputValue(), 'specials');
+        await page.locator('.rank-item').filter({ has: page.getByText('L-carnitine (mg)', { exact: true }) }).locator('select').selectOption('specials');
+        await page.evaluate(() => saveRanking());
+        const result = await page.evaluate(async () => {
+            rankData = Object.create(null); nutrientGroups = Object.create(null);
+            await fetchRankings(); renderTable(); openRankModal();
+            const table = [...document.querySelectorAll('#compare-table tr')].map(row => row.textContent);
+            return { rows: window.__rankRows, calls: window.__rankCalls, table,
+                original: window.__nutrientOriginal, current: JSON.stringify(nutrientsData), group: nutrientGroups['Taurine (mg)'] };
+        });
+        assert.equal(result.calls, 1); assert.equal(result.group, 'specials');
+        assert.equal(result.current, result.original);
+        assert.equal(result.rows.length, 3);
+        assert.deepEqual(result.rows.filter(row => row.category_key === 'specials').map(row => row.rank_order), [1, 2]);
+        const special = result.table.findIndex(row => row.includes('Special Ingredients'));
+        assert.ok(result.table.findIndex(row => row.includes('Taurine (mg)') && row.includes('20.00')) > special);
+        assert.ok(result.table.findIndex(row => row.includes('L-carnitine (mg)') && row.includes('10.00')) > special);
+        assert.equal(await target.locator('.rank-item').count(), 2);
+    });
+});
+
+test('nutrient group search keeps empty destinations, cancel discards moves, and legacy grouping stays compatible', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        await page.locator('#search-rank-input').fill('Taurine'); await page.evaluate(() => filterRankList());
+        assert.equal(await page.locator('.rank-dropzone:visible').count(), 4);
+        await page.locator('.rank-item').filter({ has: page.getByText('Taurine (mg)', { exact: true }) }).locator('select').selectOption('vitamins');
+        await page.evaluate(() => { document.getElementById('rank-modal').style.display = 'none'; openRankModal(); });
+        assert.equal(await page.locator('.rank-dropzone[data-category="minerals"] .rank-item').count(), 1);
+        assert.equal(await page.locator('#search-rank-input').inputValue(), '');
+        assert.equal(await page.evaluate(() => window.__rankCalls), 0);
+    });
+});
+
+test('nutrient ranking failure retains draft and live groups, prevents double-save, and requires confirmed returned rows', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        await page.locator('.rank-item').filter({ has: page.getByText('Taurine (mg)', { exact: true }) }).locator('select').selectOption('specials');
+        await page.evaluate(() => { window.__rankFailure = true; window.__rankDeferred = true; window.__saveRankPromise = saveRanking(); });
+        await page.waitForFunction(() => !!window.__releaseRank);
+        await page.evaluate(() => saveRanking());
+        assert.equal(await page.evaluate(() => window.__rankCalls), 1);
+        assert.equal(await page.locator('#rank-modal .btn-warning').isDisabled(), true);
+        await page.evaluate(async () => { window.__releaseRank(); await window.__saveRankPromise; });
+        assert.match(await page.locator('#rank-save-status').textContent(), /บันทึกไม่สำเร็จ/);
+        assert.equal(await page.locator('.rank-dropzone[data-category="specials"] .rank-item').count(), 1);
+        assert.equal(await page.evaluate(() => nutrientGroups['Taurine (mg)']), undefined);
+        await page.evaluate(async () => { window.__rankFailure = false; window.__rankDeferred = false; window.__rankNoRows = true; await saveRanking(); });
+        assert.equal(await page.evaluate(() => nutrientGroups['Taurine (mg)']), undefined);
+        assert.match(await page.locator('#rank-save-status').textContent(), /ยังยืนยัน/);
+        await page.evaluate(async () => { window.__rankNoRows = false; await saveRanking(); });
+        assert.equal(await page.evaluate(() => nutrientGroups['Taurine (mg)']), 'specials');
+        assert.equal(await page.locator('#rank-modal .btn-warning').isDisabled(), false);
+    });
+});
+
+test('nutrient display combines matching keys from different source groups across products and flags conflicting duplicates safely', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutrientGroups(page);
+        const result = await page.evaluate(() => {
+            const hostile = '<img src=x onerror="window.__xss=1">';
+            nutrientsData.second = { specials: { 'Taurine (mg)': 75 }, macros: Object.fromEntries([['__proto__', 3], [hostile, 9]]) };
+            nutrientGroups['Taurine (mg)'] = 'vitamins';
+            const catalog = nutrientCatalog();
+            const second = displayNutrients(nutrientsData.second, catalog);
+            const conflicting = displayNutrients({ macros: { Same: 1 }, specials: { Same: 2 } }, new Map([['Same', 'specials']]));
+            renderRankList();
+            return { taurine: second.vitamins['Taurine (mg)'], proto: second.macros['__proto__'], conflict: conflicting.specials.Same,
+                original: JSON.stringify(nutrientsData), hostile };
+        });
+        assert.equal(result.taurine, 75); assert.equal(result.proto, 3); assert.match(result.conflict, /ข้อมูลซ้ำ/);
+        assert.equal(await page.getByText(result.hostile, { exact: true }).count(), 1);
+        await page.evaluate(async () => { isAdmin = false; document.getElementById('rank-modal').style.display = 'none'; openRankModal(); await saveRanking(); });
+        assert.equal(await page.evaluate(() => window.__rankCalls), 0);
+        assert.equal(await page.locator('#rank-modal').isVisible(), false);
+    });
+});
