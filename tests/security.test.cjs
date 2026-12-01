@@ -1880,7 +1880,7 @@ for (const options of [
 ]) {
     test(`IV unverified access stays blocked: ${JSON.stringify(options)}`, async () => {
         await openPage('iv_compat', async page => {
-            await page.waitForSelector('#geo-overlay form');
+            await page.waitForSelector('#iv-pin-modal', {state:'visible'});
             assert.equal(await page.locator('#main-layout').isVisible(), false);
             assert.equal(await page.evaluate(() => allDrugNames.length), 0);
             assert.equal(await page.locator('#geo-overlay input[type="password"]').count(), 1);
@@ -1891,8 +1891,9 @@ for (const options of [
 
 test('IV login on the location overlay retains errors safely and grants access after verified sign-in', async () => {
     await openPage('iv_compat', async page => {
-        await page.waitForSelector('#geo-overlay form');
+        await page.waitForSelector('#iv-pin-modal', {state:'visible'});
         await page.evaluate(() => { window.__ivLoginFailure = true; });
+        await page.locator('#iv-pin-email').click();
         await page.locator('#geo-overlay input[name="email"]').fill('test@example.test');
         await page.locator('#geo-overlay input[name="password"]').fill('test-password');
         await page.locator('#geo-overlay button[type="submit"]').click();
@@ -1921,7 +1922,7 @@ test('IV sign-out reapplies geofencing and stale GPS callbacks cannot override a
         assert.equal(await page.locator('#main-layout').isVisible(), true);
         assert.equal(await page.locator('#geo-overlay').isVisible(), false);
         await page.evaluate(async () => { window.__geoMode = 'outside'; await window.__mockClient.auth.signOut(); });
-        await page.waitForSelector('#geo-overlay form');
+        await page.waitForSelector('#iv-pin-modal', {state:'visible'});
         assert.equal(await page.locator('#main-layout').isVisible(), false);
     }, { ivSignedOut: true, geoMode: 'deferred' });
 });
@@ -2325,18 +2326,24 @@ for (const geoMode of ['inside', 'outside']) {
     });
 }
 
+async function tapIvPin(page, id, pin) {
+    await page.locator('#' + id).click();
+    await page.locator('.iv-pin-keypad button[aria-label="ล้าง PIN"]').click();
+    for (const digit of pin) await page.locator('.iv-pin-keypad button[aria-label="' + digit + '"]').click();
+}
+
 test('IV guest PIN entry handles errors, grants read access, restores on refresh and expires without elevation', async () => {
     await openPage('iv_compat', async page => {
         await page.waitForFunction(() => window.__geoCalls === 1);
-        await page.getByRole('button',{name:'🔢 เข้าใช้งานด้วย PIN',exact:true}).click();
+        assert.equal(await page.locator('#iv-pin-modal').isVisible(), true);
         assert.equal(await page.locator('#iv-pin-confirm-group').isVisible(),false);
         assert.equal(await page.locator('#iv-pin-value').getAttribute('type'),'password');
-        await page.locator('#iv-pin-value').fill('1234'); await page.locator('#iv-pin-submit').click();
+        await tapIvPin(page, 'iv-pin-value', '1234'); await page.locator('#iv-pin-submit').click();
         await page.waitForFunction(()=>!ivPinBusy);
         assert.match(await page.locator('#iv-pin-status').textContent(),/PIN ไม่ถูกต้อง/);
         assert.equal(await page.locator('#iv-pin-value').inputValue(),'');
         assert.equal(await page.locator('#main-layout').isVisible(),false);
-        await page.locator('#iv-pin-value').fill('8765'); await page.locator('#iv-pin-submit').click();
+        await tapIvPin(page, 'iv-pin-value', '8765'); await page.locator('#iv-pin-submit').click();
         await page.waitForFunction(()=>allDrugNames.length>0 && !ivPinBusy);
         assert.equal(await page.locator('#main-layout').isVisible(),true);
         assert.equal(await page.locator('#btn-iv-pin-settings').isVisible(),false);
@@ -2356,11 +2363,11 @@ test('IV verified accounts can configure or disable PIN and confirmation mismatc
     await openPage('iv_compat',async page=>{
         await page.waitForFunction(()=>allDrugNames.length>0);
         await page.locator('#btn-iv-pin-settings').click();
-        await page.locator('#iv-pin-value').fill('8765');await page.locator('#iv-pin-confirm').fill('1234');
+        await tapIvPin(page, 'iv-pin-value', '8765');await tapIvPin(page, 'iv-pin-confirm', '1234');
         await page.locator('#iv-pin-submit').click();
         assert.match(await page.locator('#iv-pin-status').textContent(),/ไม่ตรงกัน/);
         assert.equal(await page.evaluate(()=>window.__pinRequests.length),0);
-        await page.locator('#iv-pin-confirm').fill('8765');await page.locator('#iv-pin-submit').click();
+        await tapIvPin(page, 'iv-pin-confirm', '8765');await page.locator('#iv-pin-submit').click();
         await page.waitForFunction(()=>!ivPinBusy && window.__pinRequests.length===1);
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].payload.action),'set');
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].authorization),'Bearer synthetic-access-token');
@@ -2441,4 +2448,49 @@ test('IV PIN migrates old tab grants, rejects corrupt storage and falls back to 
         assert.equal(await page.locator('#main-layout').isVisible(), true);
         assert.equal(await page.evaluate(() => ivCanEditOrder), false);
     }, {ivSignedOut:true, geoMode:'denied'});
+});
+
+
+for (const geoMode of ['denied', 'timeout', 'unavailable', 'unsupported', 'outside']) {
+    test(`IV prompts for keypad PIN before email after location failure: ${geoMode}`, async () => {
+        await openPage('iv_compat', async page => {
+            await page.waitForSelector('#iv-pin-modal', {state:'visible'});
+            assert.equal(await page.locator('#geo-overlay input[name="email"]').isVisible(), false);
+            assert.equal(await page.locator('#iv-pin-value').evaluate(el => el.readOnly), true);
+            assert.equal(await page.locator('#iv-pin-value').getAttribute('inputmode'), 'none');
+            await tapIvPin(page, 'iv-pin-value', '0012');
+            await page.locator('.iv-pin-keypad button[aria-label="9"]').click();
+            assert.equal(await page.locator('#iv-pin-value').inputValue(), '0012');
+            await page.locator('.iv-pin-keypad button[aria-label="ลบตัวเลขล่าสุด"]').click();
+            assert.equal(await page.locator('#iv-pin-value').inputValue(), '001');
+            await page.locator('.iv-pin-keypad button[aria-label="ล้าง PIN"]').click();
+            assert.equal(await page.locator('#iv-pin-value').inputValue(), '');
+            await page.locator('#iv-pin-email').click();
+            assert.equal(await page.locator('#iv-pin-modal').isVisible(), false);
+            assert.equal(await page.locator('#geo-overlay input[name="email"]').isVisible(), true);
+            assert.equal(await page.locator('#iv-pin-value').inputValue(), '');
+            assert.equal(await page.evaluate(() => window.__pinRequests.length), 0);
+        }, {ivSignedOut:true,geoMode});
+    });
+}
+
+test('IV keypad fits mobile and selects confirmation when setting PIN', async () => {
+    await openPage('iv_compat', async page => {
+        await page.setViewportSize({width:390,height:844});
+        await page.waitForFunction(() => allDrugNames.length > 0);
+        await page.locator('#btn-iv-pin-settings').click();
+        await tapIvPin(page, 'iv-pin-value', '8765');
+        assert.equal(await page.evaluate(() => ivPinTarget), 'iv-pin-confirm');
+        await page.locator('.iv-pin-keypad button[aria-label="8"]').click();
+        assert.equal(await page.locator('#iv-pin-confirm').inputValue(), '8');
+        assert.equal(await page.locator('#iv-pin-email').isVisible(), false);
+        const boxes = await page.locator('.iv-pin-keypad button').evaluateAll(nodes => nodes.map(n => { const r=n.getBoundingClientRect(); return {x:r.x,right:r.right,height:r.height}; }));
+        assert.ok(boxes.every(r => r.x >= 0 && r.right <= 390 && r.height >= 44));
+        await page.screenshot({path:'/tmp/iv-keypad-settings-mobile.png'});
+    });
+    await openPage('iv_compat', async page => {
+        await page.setViewportSize({width:390,height:844});
+        await page.waitForSelector('#iv-pin-modal', {state:'visible'});
+        await page.screenshot({path:'/tmp/iv-keypad-entry-mobile.png'});
+    }, {ivSignedOut:true,geoMode:'denied'});
 });
