@@ -284,9 +284,10 @@
 
     <!-- 🌟 Modal สำหรับจัด Rank สารอาหาร (Admin Only) -->
     <div id="rank-modal" class="modal">
-        <div class="modal-content" style="max-width: 500px;">
+        <div class="modal-content" style="box-sizing:border-box; width:calc(100% - 24px); max-width:550px; max-height:92vh; margin:4vh auto;">
             <h3 style="margin-top:0; color:#d97706;">🔢 ตั้งค่าลำดับการแสดงผลสารอาหาร (Ranking)</h3>
-            <p style="font-size:0.85rem; color:gray;">ระบบจะนำสารอาหารที่มีเลขน้อยขึ้นก่อน หากไม่ได้ตั้งเลขไว้ หรือเลขเท่ากัน จะเรียงตามตัวอักษรภาษาอังกฤษอัตโนมัติ</p>
+            <p style="font-size:0.85rem; color:gray;">ลากเพื่อเรียงลำดับหรือย้ายข้ามกลุ่มได้ หรือเลือกกลุ่มจากช่องข้างชื่อสารอาหาร แล้วกดบันทึก การตั้งค่านี้ใช้ร่วมกันในตารางเปรียบเทียบทุกสูตร โดยคงค่าปริมาณ หน่วย และข้อมูลต้นฉบับไว้</p>
+            <p id="rank-save-status" role="status" aria-live="polite" style="color:#b91c1c;"></p>
             
             <input type="text" id="search-rank-input" placeholder="🔍 ค้นหาสารอาหาร..." style="width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 15px;" onkeyup="filterRankList()">
             
@@ -400,7 +401,38 @@
         let allEnteralDrugs = [];
         let nutrientsData = {};
         let nutrientBasisAvailable = false; 
-        let rankData = {}; // เก็บข้อมูลลำดับ { "Protein": 1, "Fat": 2 }
+        let rankData = Object.create(null);
+        let nutrientGroups = Object.create(null);
+        let rankingSaving = false;
+        const nutrientCategories = [
+            { key: 'macros', name: '🥩 Macronutrients', color: '#c2410c', bg: '#ffedd5', border: '#fdba74' },
+            { key: 'vitamins', name: '💊 Vitamins', color: '#047857', bg: '#d1fae5', border: '#6ee7b7' },
+            { key: 'minerals', name: '🧂 Minerals & Trace Elements', color: '#0369a1', bg: '#e0f2fe', border: '#bae6fd' },
+            { key: 'specials', name: '✨ Special Ingredients', color: '#6d28d9', bg: '#f3e8ff', border: '#d8b4fe' }
+        ];
+        const validNutrientCategory = key => nutrientCategories.some(cat => cat.key === key);
+
+        // A nutrient has one display group across products, independent of its source JSON group.
+        function nutrientCatalog() {
+            const catalog = new Map();
+            nutrientCategories.forEach(cat => Object.values(nutrientsData).forEach(nutri => {
+                Object.keys(nutri?.[cat.key] || {}).forEach(key => {
+                    if (!catalog.has(key)) catalog.set(key, validNutrientCategory(nutrientGroups[key]) ? nutrientGroups[key] : cat.key);
+                });
+            }));
+            return catalog;
+        }
+
+        function displayNutrients(nutri, catalog) {
+            const groups = Object.fromEntries(nutrientCategories.map(cat => [cat.key, Object.create(null)]));
+            nutrientCategories.forEach(source => Object.entries(nutri?.[source.key] || {}).forEach(([key, value]) => {
+                const destination = groups[catalog.get(key) || source.key];
+                if (Object.hasOwn(destination, key) && destination[key] !== value) {
+                    destination[key] = '⚠️ ข้อมูลซ้ำต่างกลุ่ม กรุณาตรวจสอบต้นฉบับ';
+                } else destination[key] = value;
+            }));
+            return groups;
+        }
 
         async function init() {
             try {
@@ -466,9 +498,13 @@
 
         async function fetchRankings() {
             const { data, error } = await supabaseClient.from('nutrient_ranking').select('*');
-            if (!error && data) {
+            if (error) throw error;
+            rankData = Object.create(null);
+            nutrientGroups = Object.create(null);
+            if (data) {
                 data.forEach(row => {
                     rankData[row.nutrient_key] = row.rank_order;
+                    if (validNutrientCategory(row.category_key)) nutrientGroups[row.nutrient_key] = row.category_key;
                 });
             }
         }
@@ -671,6 +707,8 @@
             }
 
             const drugsToCompare = allEnteralDrugs.filter(d => selectedCodes.includes(d.drug_code));
+            const catalog = nutrientCatalog();
+            const displayByCode = new Map(drugsToCompare.map(d => [d.drug_code, displayNutrients(nutrientsData[d.drug_code], catalog)]));
             
             let html = `<thead><tr>
                             <th style="width: 250px; text-align:left;">รายการสารอาหาร</th>`;
@@ -707,8 +745,9 @@
                 const allKeys = new Set();
                 drugsToCompare.forEach(d => {
                     const nutri = nutrientsData[d.drug_code];
-                    if (nutri && nutri[categoryKey]) {
-                        Object.keys(nutri[categoryKey]).forEach(k => allKeys.add(k));
+                    const grouped = displayByCode.get(d.drug_code);
+                    if (grouped && grouped[categoryKey]) {
+                        Object.keys(grouped[categoryKey]).forEach(k => allKeys.add(k));
                     }
                 });
 
@@ -730,7 +769,7 @@
                     let numericValues = [];
                     drugsToCompare.forEach(d => {
                         const nutri = nutrientsData[d.drug_code];
-                        let rawVal = (nutri && nutri[categoryKey] && nutri[categoryKey][key] !== undefined && nutri[categoryKey][key] !== "") ? nutri[categoryKey][key] : '-';
+                        let rawVal = (displayByCode.get(d.drug_code)?.[categoryKey]?.[key] !== undefined && displayByCode.get(d.drug_code)[categoryKey][key] !== "") ? displayByCode.get(d.drug_code)[categoryKey][key] : '-';
                         let parsed = formatNutrientValue(rawVal, compareBase / nutrientBaseKcal(nutri));
                         
                         // 🌟 ปลดล็อก เอาเงื่อนไข !parsed.isOperator ออก
@@ -749,7 +788,7 @@
                     // 🌟 วาดเซลล์ทีละช่อง
                     drugsToCompare.forEach(d => {
                         const nutri = nutrientsData[d.drug_code];
-                        let rawVal = (nutri && nutri[categoryKey] && nutri[categoryKey][key] !== undefined && nutri[categoryKey][key] !== "") ? nutri[categoryKey][key] : '-';
+                        let rawVal = (displayByCode.get(d.drug_code)?.[categoryKey]?.[key] !== undefined && displayByCode.get(d.drug_code)[categoryKey][key] !== "") ? displayByCode.get(d.drug_code)[categoryKey][key] : '-';
                         
                         let tdStyle = "text-align: right; padding-right: 25px; transition: 0.3s;";
                         let displayVal = '-';
@@ -980,159 +1019,127 @@
         // 🔢 ฝั่ง Admin: ระบบจัดการ Rank (แยกกลุ่มหมวดหมู่ชัดเจน)
         // ----------------------------------------------------------------
         function openRankModal() {
+            if (!isAdmin || rankingSaving) return;
+            document.getElementById('search-rank-input').value = '';
+            document.getElementById('rank-save-status').textContent = '';
             renderRankList();
             document.getElementById('rank-modal').style.display = 'block';
         }
 
         function renderRankList() {
-            const categories = [
-                { key: 'macros', name: '🥩 Macronutrients', color: '#c2410c', bg: '#ffedd5', border: '#fdba74' },
-                { key: 'vitamins', name: '💊 Vitamins', color: '#047857', bg: '#d1fae5', border: '#6ee7b7' },
-                { key: 'minerals', name: '🧂 Minerals & Trace Elements', color: '#0369a1', bg: '#e0f2fe', border: '#bae6fd' },
-                { key: 'specials', name: '✨ Special Ingredients', color: '#6d28d9', bg: '#f3e8ff', border: '#d8b4fe' }
-            ];
-
             const container = document.getElementById('rank-list-container');
-            let html = '';
-
-            categories.forEach(cat => {
-                const catKeys = new Set();
-                Object.values(nutrientsData).forEach(nutri => {
-                    if (nutri && nutri[cat.key]) {
-                        Object.keys(nutri[cat.key]).forEach(k => catKeys.add(k));
+            const catalog = nutrientCatalog();
+            const html = nutrientCategories.map(cat => {
+                const keys = [...catalog.keys()].filter(key => catalog.get(key) === cat.key).sort((a, b) =>
+                    (rankData[a] ?? 99) - (rankData[b] ?? 99) || a.localeCompare(b));
+                return `<div class="rank-category-section" style="margin-bottom:20px;">
+                    <div style="font-weight:bold; padding:8px 12px; background:${encodeHTML(cat.bg)}; color:${encodeHTML(cat.color)}; border:1px solid ${encodeHTML(cat.border)}; border-radius:6px; margin-bottom:10px;">${encodeHTML(cat.name)}</div>
+                    <div class="rank-dropzone" data-category="${encodeHTML(cat.key)}" style="min-height:60px; padding:8px; border:1px dashed #94a3b8; border-radius:6px;">
+                        ${keys.map(key => `<div class="rank-item" draggable="true" data-cat="${encodeHTML(cat.key)}" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px; background:white; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:4px; cursor:grab;">
+                            <span aria-hidden="true">☰</span><b class="rank-key-name" style="flex:1; min-width:140px; overflow-wrap:anywhere;">${encodeHTML(key)}</b>
+                            <select class="rank-category-select" aria-label="${encodeHTML('กลุ่มของ ' + key)}" style="max-width:100%; flex:1 1 190px;">${nutrientCategories.map(option => `<option value="${encodeHTML(option.key)}" ${cat.key === option.key ? 'selected' : ''}>${encodeHTML(option.name)}</option>`).join('')}</select>
+                            <input type="hidden" class="rank-input" data-key="${encodeHTML(key)}">
+                        </div>`).join('')}
+                    </div>
+                </div>`;
+            }).join('');
+            setHTML(container, html);
+            container.querySelectorAll('.rank-item').forEach(item => {
+                item.addEventListener('dragstart', event => {
+                    if (rankingSaving) { event.preventDefault(); return; }
+                    item.classList.add('dragging');
+                    item.style.opacity = '0.4';
+                    if (event.dataTransfer) {
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', item.querySelector('.rank-input').dataset.key);
                     }
                 });
-
-                if (catKeys.size > 0) {
-                    const sortedKeys = Array.from(catKeys).sort((a, b) => {
-                        const rankA = rankData[a] !== undefined ? rankData[a] : 99;
-                        const rankB = rankData[b] !== undefined ? rankData[b] : 99;
-                        if (rankA !== rankB) return rankA - rankB;
-                        return a.localeCompare(b);
-                    });
-
-                    html += `
-                        <div class="rank-category-section" style="margin-bottom: 20px;">
-                            <div style="font-weight:bold; padding:8px 12px; background:${encodeHTML(cat.bg)}; color:${encodeHTML(cat.color)}; border:1px solid ${encodeHTML(cat.border)}; border-radius:6px; margin-bottom:10px;">${encodeHTML(cat.name)}</div>
-                            <div class="rank-dropzone" data-category="${encodeHTML(cat.key)}" style="min-height: 10px;">
-                                ${sortedKeys.map((k, index) => `
-                                    <div class="rank-item" draggable="true" data-cat="${encodeHTML(cat.key)}" style="display:flex; justify-content:space-between; align-items:center; padding:12px; border-bottom:1px solid #e2e8f0; cursor:grab; background:white; border-radius:6px; margin-bottom:4px; box-shadow:0 1px 2px rgba(0,0,0,0.05); transition:background 0.2s;">
-                                        <div style="display:flex; align-items:center; gap:12px;">
-                                            <span style="color:#94a3b8; font-size:1.2rem; cursor:grab;">☰</span>
-                                            <b style="color:var(--dark); font-size:0.95rem;" class="rank-key-name">${encodeHTML(k)}</b>
-                                        </div>
-                                        <input type="hidden" class="rank-input" data-key="${encodeHTML(k)}" value="${encodeHTML(rankData[k] !== undefined ? rankData[k] : index + 1)}">
-                                    </div>
-                                `).join('')}
-                            </div>
-                        </div>
-                    `;
-                }
-            });
-
-            setHTML(container, html || '<div style="color:gray; text-align:center; padding:20px;">ไม่มีข้อมูลสารอาหารในระบบ</div>');
-
-            const dropzones = container.querySelectorAll('.rank-dropzone');
-            dropzones.forEach(zone => {
-                const rankItems = zone.querySelectorAll('.rank-item');
-                rankItems.forEach(item => {
-                    item.addEventListener('dragstart', () => {
-                        item.classList.add('dragging');
-                        item.style.opacity = '0.4';
-                        item.style.transform = 'scale(0.98)';
-                    });
-                    item.addEventListener('dragend', () => {
-                        item.classList.remove('dragging');
-                        item.style.opacity = '1';
-                        item.style.transform = 'scale(1)';
-                        updateRankNumbers(); 
-                    });
+                item.addEventListener('dragend', () => {
+                    item.classList.remove('dragging'); item.style.opacity = '1';
+                    updateRankNumbers(); filterRankList();
                 });
-
-                zone.addEventListener('dragover', e => {
-                    e.preventDefault();
-                    const draggable = document.querySelector('.dragging');
-                    if (draggable && draggable.dataset.cat === zone.dataset.category) {
-                        const afterElement = getDragAfterElement(zone, e.clientY);
-                        if (afterElement == null) {
-                            zone.appendChild(draggable);
-                        } else {
-                            zone.insertBefore(draggable, afterElement);
-                        }
-                    }
+                item.querySelector('.rank-category-select').addEventListener('change', event => {
+                    if (rankingSaving || !validNutrientCategory(event.target.value)) return;
+                    container.querySelector(`[data-category="${event.target.value}"]`).appendChild(item);
+                    updateRankNumbers(); filterRankList();
                 });
             });
-
+            container.querySelectorAll('.rank-dropzone').forEach(zone => {
+                zone.addEventListener('dragover', event => {
+                    event.preventDefault();
+                    const item = container.querySelector('.rank-item.dragging');
+                    if (!item || rankingSaving) return;
+                    const after = getDragAfterElement(zone, event.clientY);
+                    zone.insertBefore(item, after || null);
+                    updateRankNumbers();
+                });
+                zone.addEventListener('drop', event => { event.preventDefault(); filterRankList(); });
+            });
             updateRankNumbers();
         }
 
         function getDragAfterElement(container, y) {
-            const draggableElements = [...container.querySelectorAll('.rank-item:not(.dragging)')];
-            return draggableElements.reduce((closest, child) => {
+            return [...container.querySelectorAll('.rank-item:not(.dragging)')].filter(item => item.style.display !== 'none').reduce((closest, child) => {
                 const box = child.getBoundingClientRect();
                 const offset = y - box.top - box.height / 2;
-                if (offset < 0 && offset > closest.offset) {
-                    return { offset: offset, element: child };
-                } else {
-                    return closest;
-                }
+                return offset < 0 && offset > closest.offset ? { offset, element: child } : closest;
             }, { offset: Number.NEGATIVE_INFINITY }).element;
         }
 
         function updateRankNumbers() {
-            const dropzones = document.querySelectorAll('.rank-dropzone');
-            dropzones.forEach(zone => {
-                const items = zone.querySelectorAll('.rank-item');
-                items.forEach((item, index) => {
-                    const input = item.querySelector('.rank-input');
-                    if (input) input.value = index + 1; 
+            document.querySelectorAll('#rank-list-container .rank-dropzone').forEach(zone => {
+                zone.querySelectorAll('.rank-item').forEach((item, index) => {
+                    item.dataset.cat = zone.dataset.category;
+                    item.querySelector('.rank-input').value = index + 1;
+                    item.querySelector('.rank-category-select').value = zone.dataset.category;
                 });
             });
         }
 
         function filterRankList() {
-            const q = document.getElementById('search-rank-input').value.toLowerCase();
-            document.querySelectorAll('.rank-category-section').forEach(section => {
-                let hasVisibleItem = false;
-                section.querySelectorAll('.rank-item').forEach(item => {
-                    const keyName = item.querySelector('.rank-key-name').innerText.toLowerCase();
-                    if (keyName.includes(q)) {
-                        item.style.display = 'flex';
-                        hasVisibleItem = true;
-                    } else {
-                        item.style.display = 'none';
-                    }
-                });
-                section.style.display = hasVisibleItem ? 'block' : 'none';
+            const q = document.getElementById('search-rank-input').value.toLowerCase().trim();
+            // Keep every destination visible, including empty groups, during a search.
+            document.querySelectorAll('#rank-list-container .rank-item').forEach(item => {
+                item.style.display = item.querySelector('.rank-key-name').textContent.toLowerCase().includes(q) ? 'flex' : 'none';
             });
         }
 
         async function saveRanking() {
-            const inputs = document.querySelectorAll('.rank-input');
-            const payload = [];
-            
-            inputs.forEach(input => {
-                const key = input.dataset.key;
-                const rankVal = parseInt(input.value) || 99;
-                payload.push({ nutrient_key: key, rank_order: rankVal });
-                rankData[key] = rankVal;
-            });
-
+            if (!isAdmin || rankingSaving) return;
+            updateRankNumbers();
+            const payload = [...document.querySelectorAll('#rank-list-container .rank-item')].map(item => ({
+                nutrient_key: item.querySelector('.rank-input').dataset.key,
+                rank_order: Number(item.querySelector('.rank-input').value),
+                category_key: item.dataset.cat
+            }));
+            if (!payload.length) return;
+            const status = document.getElementById('rank-save-status');
+            const controls = [...document.querySelectorAll('#rank-modal button, #rank-modal select, #search-rank-input')];
             const btn = document.querySelector('#rank-modal .btn-warning');
-            btn.innerText = '⏳ กำลังบันทึก...';
-            btn.disabled = true;
-
-            const { error } = await supabaseClient.from('nutrient_ranking').upsert(payload);
-
-            btn.innerText = '💾 บันทึกลำดับ';
-            btn.disabled = false;
-
-            if (error) {
-                alert("❌ เกิดข้อผิดพลาด: " + error.message);
-            } else {
-                alert("✅ บันทึกลำดับสำเร็จ!");
+            const originalText = btn.textContent;
+            rankingSaving = true;
+            controls.forEach(control => control.disabled = true);
+            document.querySelectorAll('#rank-modal .rank-item').forEach(item => item.draggable = false);
+            btn.textContent = '⏳ กำลังบันทึก...'; status.textContent = '';
+            try {
+                const { data, error } = await supabaseClient.from('nutrient_ranking')
+                    .upsert(payload, { onConflict: 'nutrient_key' }).select('nutrient_key,rank_order,category_key');
+                if (error) throw error;
+                const saved = new Map((data || []).map(row => [row.nutrient_key, row]));
+                if (saved.size !== payload.length || payload.some(row => {
+                    const actual = saved.get(row.nutrient_key);
+                    return !actual || actual.rank_order !== row.rank_order || actual.category_key !== row.category_key;
+                })) throw new Error('ยังยืนยันการบันทึกไม่ครบ กรุณาลองใหม่');
+                payload.forEach(row => { rankData[row.nutrient_key] = row.rank_order; nutrientGroups[row.nutrient_key] = row.category_key; });
                 document.getElementById('rank-modal').style.display = 'none';
-                renderTable(); 
+                renderTable();
+            } catch (error) {
+                status.textContent = '❌ บันทึกไม่สำเร็จ: ' + (error.message || 'กรุณาลองใหม่');
+            } finally {
+                rankingSaving = false;
+                controls.forEach(control => control.disabled = false);
+                document.querySelectorAll('#rank-modal .rank-item').forEach(item => item.draggable = true);
+                btn.textContent = originalText;
             }
         }
 
