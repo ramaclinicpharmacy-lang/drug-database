@@ -90,12 +90,22 @@ async function openPage(file, run, fixtureOptions = {}) {
         window.__geoPending = [];
         window.__ivNetworkCalls = 0;
         window.__pinRequests = [];
+        window.__pinHint = 'เบอร์โทรศัพย์ติดต่อเภสัชกรคลินิก';
         window.__pinValid = true;
         const nativeFetch = window.fetch;
         window.fetch = (input, options) => {
             if (typeof input === 'string' && input.endsWith('/functions/v1/iv-access-pin')) {
                 const payload = JSON.parse(options.body);
+                if (payload.action === 'status') {
+                    if (window.__pinStatusDeferred) return new Promise(resolve => window.__finishPinStatus = resolve);
+                    return Promise.resolve(Response.json({enabled:true,hint:window.__pinHint}));
+                }
                 window.__pinRequests.push({ payload, authorization: options.headers.Authorization });
+                if (payload.action === 'save_hint') {
+                    if (window.__hintFail) return Promise.resolve(Response.json({error:'บันทึกไม่สำเร็จ'},{status:503}));
+                    window.__pinHint = payload.hint;
+                    return Promise.resolve(Response.json({hint:payload.hint}));
+                }
                 if (window.__pinDeferred) return new Promise(resolve => window.__finishPin = resolve);
                 if (window.__pinFail) return Promise.resolve(Response.json({error:'<img src=x onerror="window.__xss=1"> PIN ไม่ถูกต้อง'},{status:429}));
                 const valid = payload.pin === '8765';
@@ -2492,5 +2502,66 @@ test('IV keypad fits mobile and selects confirmation when setting PIN', async ()
         await page.setViewportSize({width:390,height:844});
         await page.waitForSelector('#iv-pin-modal', {state:'visible'});
         await page.screenshot({path:'/tmp/iv-keypad-entry-mobile.png'});
+    }, {ivSignedOut:true,geoMode:'denied'});
+});
+
+
+test('IV PIN displays public hint safely and guest hint editing stays blocked', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => ivPinHintLoaded);
+        assert.equal(await page.locator('#iv-pin-hint-display').textContent(),'คำใบ้: เบอร์โทรศัพย์ติดต่อเภสัชกรคลินิก');
+        assert.equal(await page.locator('#iv-pin-hint-editor').isVisible(),false);
+        await page.evaluate(async () => {
+            window.__pinHint = '<img src=x onerror="window.__xss=1"> ทีมเภสัช';
+            await openIvPinModal(); await saveIvPinHint();
+        });
+        assert.match(await page.locator('#iv-pin-hint-display').textContent(),/<img/);
+        assert.equal(await page.locator('#iv-pin-hint-display img').count(),0);
+        assert.equal(await page.evaluate(() => window.__pinRequests.length),0);
+        await page.evaluate(async () => { window.__pinHint=''; await openIvPinModal(); });
+        assert.equal(await page.locator('#iv-pin-hint-display').isVisible(),false);
+    }, {ivSignedOut:true,geoMode:'denied'});
+});
+
+test('IV editors can save hint independently of PIN and keep failed drafts', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => allDrugNames.length > 0);
+        await page.setViewportSize({width:390,height:844});
+        await page.locator('#btn-iv-pin-settings').click();
+        await page.waitForFunction(() => ivPinHintLoaded);
+        await page.locator('#iv-pin-hint').fill('คำใบ้ใหม่');
+        await page.locator('#iv-pin-hint-save').click();
+        await page.waitForFunction(() => !ivPinBusy);
+        assert.deepEqual(await page.evaluate(() => window.__pinRequests[0]),{payload:{action:'save_hint',hint:'คำใบ้ใหม่'},authorization:'Bearer synthetic-access-token'});
+        assert.equal(await page.locator('#iv-pin-value').inputValue(),'');
+        assert.equal(await page.locator('#iv-pin-confirm').inputValue(),'');
+        assert.equal(await page.locator('#iv-pin-hint-display').textContent(),'คำใบ้: คำใบ้ใหม่');
+        await page.screenshot({path:'/tmp/iv-hint-settings-mobile.png'});
+        await page.evaluate(() => { window.__hintFail=true; });
+        await page.locator('#iv-pin-hint').fill('keep failed draft');
+        await page.locator('#iv-pin-hint-save').click();
+        await page.waitForFunction(() => !ivPinBusy);
+        assert.equal(await page.locator('#iv-pin-hint').inputValue(),'keep failed draft');
+        assert.match(await page.locator('#iv-pin-status').textContent(),/ไม่สำเร็จ/);
+        await page.evaluate(async () => { window.__hintFail=false; closeIvPinModal(); await openIvPinModal('settings'); });
+        assert.equal(await page.locator('#iv-pin-hint').inputValue(),'คำใบ้ใหม่');
+        await page.locator('#iv-pin-hint').fill('');
+        await page.locator('#iv-pin-hint-save').click();
+        await page.waitForFunction(() => !ivPinBusy);
+        assert.equal(await page.locator('#iv-pin-hint-display').isVisible(),false);
+    });
+});
+
+test('IV delayed hint fetch cannot update a closed or newer PIN dialog', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => ivPinHintLoaded);
+        await page.evaluate(() => { window.__pinStatusDeferred=true; window.__oldHintLoad=openIvPinModal(); });
+        await page.waitForFunction(() => typeof window.__finishPinStatus === 'function');
+        await page.evaluate(async () => {
+            closeIvPinModal(); window.__pinStatusDeferred=false; window.__pinHint='latest'; await openIvPinModal();
+            window.__finishPinStatus(Response.json({enabled:true,hint:'stale'})); await window.__oldHintLoad;
+        });
+        assert.equal(await page.locator('#iv-pin-hint-display').textContent(),'คำใบ้: latest');
+        await page.screenshot({path:'/tmp/iv-hint-entry-mobile.png'});
     }, {ivSignedOut:true,geoMode:'denied'});
 });
