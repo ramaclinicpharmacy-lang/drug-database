@@ -35,3 +35,33 @@ test('PIN migration restricts sensitive tables/RPCs, rotates settings atomically
         assert.equal((await db.query("select public.iv_pin_attempt(repeat('a',64)) result")).rows[0].result.allowed,true);
     }finally{await db.close();}
 });
+
+
+test('PIN hint migration seeds text, restricts writes, audits changes and preserves existing PIN', async () => {
+    const db=new PGlite();
+    try {
+        await db.exec(`create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); insert into auth.users values ('00000000-0000-0000-0000-000000000001');`);
+        await db.exec(migration());
+        await db.query("select public.iv_pin_update(true,repeat('a',64),repeat('b',32),'00000000-0000-0000-0000-000000000001')");
+        const before=(await db.query('select enabled,pin_hash,pin_salt,version from public.iv_access_pin_settings')).rows[0];
+        const pending=path.join(__dirname,'../supabase/iv_pin_hint.pending.sql');
+        const name=fs.existsSync(pending)?pending:path.join(__dirname,'../supabase/migrations',fs.readdirSync(path.join(__dirname,'../supabase/migrations')).find(n=>n.endsWith('_iv_pin_hint.sql')));
+        await db.exec(fs.readFileSync(name,'utf8'));
+        assert.equal((await db.query('select hint from public.iv_access_pin_settings')).rows[0].hint,'เบอร์โทรศัพย์ติดต่อเภสัชกรคลินิก');
+        for(const role of ['anon','authenticated']) {
+            await db.exec('set role '+role);
+            await assert.rejects(db.query("select public.iv_pin_hint_update('forged','00000000-0000-0000-0000-000000000001')"));
+            await assert.rejects(db.query('select hint from public.iv_access_pin_settings'));
+            await db.exec('reset role');
+        }
+        await db.exec('set role service_role');
+        const actor='00000000-0000-0000-0000-000000000001';
+        assert.equal((await db.query('select public.iv_pin_hint_update($1,$2) as result',['  new hint  ',actor])).rows[0].result.hint,'new hint');
+        assert.deepEqual((await db.query('select enabled,pin_hash,pin_salt,version from public.iv_access_pin_settings')).rows[0],before);
+        await assert.rejects(db.query('select public.iv_pin_hint_update($1,$2)',['x'.repeat(201),actor]));
+        await assert.rejects(db.query('select public.iv_pin_hint_update($1,null)',['forged']));
+        assert.equal((await db.query("select count(*)::int n from public.iv_pin_audit where action='hint'")).rows[0].n,1);
+        await db.query('select public.iv_pin_hint_update($1,$2)',['',actor]);
+        assert.equal((await db.query('select hint from public.iv_access_pin_settings')).rows[0].hint,'');
+    } finally { await db.close(); }
+});

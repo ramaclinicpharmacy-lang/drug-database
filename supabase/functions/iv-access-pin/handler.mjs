@@ -18,7 +18,7 @@ export function createPinHandler({supabaseUrl, serviceKey, fetchImpl=fetch, cryp
         if(!response.ok) throw new Error('Database unavailable');
         return response.json();
     };
-    const settings = async()=> (await rest('iv_access_pin_settings?id=eq.true&select=enabled,pin_hash,pin_salt,version'))[0] || {enabled:false};
+    const settings = async()=> (await rest('iv_access_pin_settings?id=eq.true&select=enabled,pin_hash,pin_salt,version,hint'))[0] || {enabled:false};
     const hmacKey = ()=>cryptoImpl.subtle.importKey('raw',encoder.encode('iv-pin-session-v1:'+serviceKey),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
     const sign = async message => new Uint8Array(await cryptoImpl.subtle.sign('HMAC',await hmacKey(),encoder.encode(message)));
     const derive = async (pin,salt) => {
@@ -43,9 +43,13 @@ export function createPinHandler({supabaseUrl, serviceKey, fetchImpl=fetch, cryp
             if(text.length>2048) return reply({error:'ข้อมูลยาวเกินกำหนด'},413);
             let data; try { data=JSON.parse(text); } catch { return reply({error:'ข้อมูลไม่ถูกต้อง'},400); }
             if(!data || typeof data!=='object') return reply({error:'ข้อมูลไม่ถูกต้อง'},400);
-            if(data.action==='set' || data.action==='disable') {
+            if(data.action==='set' || data.action==='disable' || data.action==='save_hint') {
                 const user=await verifiedEditor(req);
                 if(!user) return reply({error:'กรุณาเข้าสู่ระบบด้วยบัญชีที่มีสิทธิ์แก้ไข'},401);
+                if(data.action==='save_hint') {
+                    if(typeof data.hint!=='string' || data.hint.length>200) return reply({error:'คำใบ้ต้องยาวไม่เกิน 200 ตัวอักษร'},400);
+                    return reply(await rest('rpc/iv_pin_hint_update',{p_hint:data.hint.trim(),p_actor:user.id}));
+                }
                 if(data.action==='disable') return reply(await rest('rpc/iv_pin_update',{p_enabled:false,p_hash:null,p_salt:null,p_actor:user.id}));
                 if(typeof data.pin!=='string'||!/^\d{4}$/.test(data.pin)) return reply({error:'PIN ต้องเป็นตัวเลข 4 หลัก'},400);
                 const salt=hex(cryptoImpl.getRandomValues(new Uint8Array(16)));
@@ -54,7 +58,7 @@ export function createPinHandler({supabaseUrl, serviceKey, fetchImpl=fetch, cryp
             }
             if(!['status','verify','check'].includes(data.action)) return reply({error:'คำสั่งไม่ถูกต้อง'},400);
             const config=await settings();
-            if(data.action==='status') return reply({enabled:config.enabled===true});
+            if(data.action==='status') return reply({enabled:config.enabled===true,hint:typeof config.hint==='string'?config.hint:''});
             if(!config.enabled) return reply({allowed:false,error:'ยังไม่ได้เปิดใช้ PIN กรุณาติดต่อผู้ดูแลหรือเข้าสู่ระบบ'},403);
             if(data.action==='check') {
                 if(typeof data.token!=='string'||data.token.length>1024) return reply({allowed:false},401);

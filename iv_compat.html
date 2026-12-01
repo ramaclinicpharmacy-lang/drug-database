@@ -93,7 +93,7 @@
         .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
 
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        #btn-iv-pin-settings[hidden], #iv-pin-disable[hidden], #iv-pin-confirm-group[hidden], #iv-pin-email[hidden] { display:none !important; }
+        #btn-iv-pin-settings[hidden], #iv-pin-disable[hidden], #iv-pin-confirm-group[hidden], #iv-pin-email[hidden], #iv-pin-hint-editor[hidden], #iv-pin-hint-display[hidden] { display:none !important; }
         .iv-pin-keypad { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0; }
         .iv-pin-keypad button { min-height:44px; font-size:1.25rem; touch-action:manipulation; }
         .iv-pin-display { text-align:center; letter-spacing:12px; font-size:1.3rem; cursor:pointer; }
@@ -118,6 +118,13 @@
     <form id="iv-pin-form" onsubmit="event.preventDefault(); submitIvPin();" style="box-sizing:border-box; background:white; border-radius:12px; padding:24px; width:440px; max-width:94%; max-height:90vh; overflow:auto;">
         <h3 id="iv-pin-title">🔢 PIN เข้าใช้งาน</h3>
         <p id="iv-pin-help">กด PIN ตัวเลข 4 หลัก ระบบจะจดจำเบราว์เซอร์นี้ 30 วัน โดยไม่มีสิทธิ์แก้ไขข้อมูล</p>
+        <p id="iv-pin-hint-display" style="padding:10px 12px; background:#eff6ff; color:#1e40af; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere;">คำใบ้: เบอร์โทรศัพย์ติดต่อเภสัชกรคลินิก</p>
+        <div id="iv-pin-hint-editor" hidden style="margin-bottom:16px;">
+            <label for="iv-pin-hint">คำใบ้ PIN</label>
+            <textarea id="iv-pin-hint" maxlength="200" rows="2" class="form-control" style="margin:6px 0;"></textarea>
+            <button id="iv-pin-hint-save" type="button" class="btn btn-outline" onclick="saveIvPinHint()">บันทึกคำใบ้</button>
+            <small style="display:block; color:#64748b; margin-top:6px;">แสดงให้ผู้เข้าใช้งานเห็น · ไม่เกิน 200 ตัวอักษร · เว้นว่างเพื่อซ่อนคำใบ้</small>
+        </div>
         <p id="iv-pin-status" role="status" aria-live="polite"></p>
         <label style="display:block; margin-bottom:12px;">PIN<input id="iv-pin-value" onfocus="selectIvPinField('iv-pin-value')" type="password" inputmode="none" readonly pattern="[0-9]{4}" minlength="4" maxlength="4" required autocomplete="off" class="form-control iv-pin-display" style="box-sizing:border-box; width:100%;"></label>
         <label id="iv-pin-confirm-group" hidden style="margin-bottom:12px;">ยืนยัน PIN ใหม่<input id="iv-pin-confirm" onfocus="selectIvPinField('iv-pin-confirm')" type="password" inputmode="none" readonly pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" class="form-control iv-pin-display" style="box-sizing:border-box; width:100%;"></label>
@@ -1391,6 +1398,8 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
     let ivLoginBusy = false;
 
     let ivPinMode = 'verify';
+    let ivPinModalEpoch = 0;
+    let ivPinHintLoaded = false;
     let ivPinTarget = 'iv-pin-value';
     let ivPinBusy = false;
     let ivPinGrant = null;
@@ -1422,7 +1431,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
 
     async function callIvPin(payload) {
         const headers = { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY };
-        if (payload.action === 'set' || payload.action === 'disable') {
+        if (payload.action === 'set' || payload.action === 'disable' || payload.action === 'save_hint') {
             const { data } = await supabaseClient.auth.getSession();
             if (!data?.session?.access_token) throw new Error('กรุณาเข้าสู่ระบบใหม่ก่อนตั้งค่า PIN');
             headers.Authorization = 'Bearer ' + data.session.access_token;
@@ -1460,10 +1469,16 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
 
     async function openIvPinModal(mode = 'verify') {
         if (ivPinBusy || (mode === 'settings' && !ivCanEditOrder)) return;
+        const modalEpoch = ++ivPinModalEpoch;
         ivPinMode = mode;
+        ivPinHintLoaded = false;
         document.getElementById('iv-pin-form').reset();
         document.getElementById('iv-pin-status').textContent = '';
         const settings = mode === 'settings';
+        document.getElementById('iv-pin-hint-editor').hidden = !settings;
+        document.getElementById('iv-pin-hint').disabled = true;
+        document.getElementById('iv-pin-hint-save').disabled = true;
+        displayIvPinHint('กำลังโหลดคำใบ้…', true);
         document.getElementById('iv-pin-title').textContent = settings ? '🔢 ตั้งค่า PIN กลาง' : '🔢 เข้าใช้งานด้วย PIN';
         document.getElementById('iv-pin-help').textContent = settings
             ? 'กดตั้ง PIN ตัวเลข 4 หลัก สำหรับจดจำเบราว์เซอร์ 30 วัน การเปลี่ยนหรือปิด PIN จะยกเลิกสิทธิ์เดิมเมื่อตรวจสิทธิ์ครั้งถัดไป (ไม่เกิน 5 นาที)'
@@ -1476,6 +1491,53 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         document.getElementById('iv-pin-modal').style.display = 'flex';
         selectIvPinField('iv-pin-value');
         document.querySelector('#iv-pin-modal .iv-pin-keypad button').focus();
+        try {
+            const result = await callIvPin({action:'status'});
+            if (modalEpoch !== ivPinModalEpoch) return;
+            if (typeof result.hint !== 'string') throw new Error('โหลดคำใบ้ไม่สำเร็จ');
+            displayIvPinHint(result.hint);
+            document.getElementById('iv-pin-hint').value = result.hint;
+            ivPinHintLoaded = true;
+        } catch (_) {
+            if (modalEpoch === ivPinModalEpoch) displayIvPinHint('โหลดคำใบ้ไม่สำเร็จ กรุณาปิดแล้วเปิดใหม่', true);
+        } finally {
+            if (modalEpoch === ivPinModalEpoch) setIvPinControls();
+        }
+    }
+
+    function displayIvPinHint(hint, message = false) {
+        const display = document.getElementById('iv-pin-hint-display');
+        display.hidden = !hint;
+        display.textContent = hint ? (message ? hint : 'คำใบ้: ' + hint) : '';
+    }
+
+    function setIvPinControls() {
+        for (const control of document.querySelectorAll('#iv-pin-form input, #iv-pin-form textarea, #iv-pin-form button')) control.disabled = ivPinBusy;
+        document.getElementById('iv-pin-hint').disabled = ivPinBusy || !ivPinHintLoaded;
+        document.getElementById('iv-pin-hint-save').disabled = ivPinBusy || !ivPinHintLoaded;
+    }
+
+    async function saveIvPinHint() {
+        if (ivPinBusy || !ivCanEditOrder || ivPinMode !== 'settings' || !ivPinHintLoaded) return;
+        const hint = document.getElementById('iv-pin-hint').value.trim();
+        const status = document.getElementById('iv-pin-status');
+        if (hint.length > 200) { status.textContent = 'คำใบ้ต้องยาวไม่เกิน 200 ตัวอักษร'; return; }
+        const modalEpoch = ivPinModalEpoch;
+        const accessEpoch = ivAccessEpoch;
+        ivPinBusy = true; setIvPinControls();
+        status.textContent = 'กำลังบันทึกคำใบ้…';
+        try {
+            const result = await callIvPin({action:'save_hint', hint});
+            if (modalEpoch !== ivPinModalEpoch || accessEpoch !== ivAccessEpoch) return;
+            if (typeof result.hint !== 'string') throw new Error('ยังบันทึกคำใบ้ไม่สำเร็จ');
+            document.getElementById('iv-pin-hint').value = result.hint;
+            displayIvPinHint(result.hint);
+            status.textContent = '✅ บันทึกคำใบ้แล้ว';
+        } catch (error) {
+            if (modalEpoch === ivPinModalEpoch && accessEpoch === ivAccessEpoch) status.textContent = error.message || 'บันทึกคำใบ้ไม่สำเร็จ กรุณาลองใหม่';
+        } finally {
+            ivPinBusy = false; setIvPinControls();
+        }
     }
 
     function selectIvPinField(id) {
@@ -1502,6 +1564,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
 
     function closeIvPinModal() {
         if (ivPinBusy) return;
+        ++ivPinModalEpoch;
         document.getElementById('iv-pin-modal').style.display = 'none';
         document.getElementById('iv-pin-form').reset();
     }
@@ -1515,8 +1578,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         if (!disable && ivPinMode === 'settings' && input.value !== confirmation.value) { status.textContent = 'PIN ที่ยืนยันไม่ตรงกัน'; return; }
         const action = disable ? 'disable' : ivPinMode === 'settings' ? 'set' : 'verify';
         const epoch = action === 'verify' ? ++ivAccessEpoch : ivAccessEpoch;
-        const controls = [...document.querySelectorAll('#iv-pin-form input, #iv-pin-form button')];
-        ivPinBusy = true; controls.forEach(control => control.disabled = true);
+        ivPinBusy = true; setIvPinControls();
         status.textContent = 'กำลังตรวจสอบ…';
         try {
             const result = await callIvPin({ action, ...(!disable ? { pin: input.value } : {}) });
@@ -1524,6 +1586,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
             if (action === 'verify') {
                 if (result.allowed !== true || typeof result.token !== 'string' || !Number.isSafeInteger(result.expires_at) || result.expires_at <= Date.now()) throw new Error('ยังยืนยัน PIN ไม่สำเร็จ กรุณาลองใหม่');
                 pinGrant({ token: result.token, expires_at: result.expires_at });
+                ++ivPinModalEpoch;
                 document.getElementById('iv-pin-modal').style.display = 'none';
                 scheduleIvPinCheck(result.expires_at);
                 await allowIvAccess(epoch);
@@ -1535,7 +1598,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         } catch (error) { if (epoch === ivAccessEpoch) status.textContent = error.message || 'ระบบ PIN ไม่พร้อมใช้งาน กรุณาลองใหม่'; }
         finally {
             input.value = ''; confirmation.value = '';
-            ivPinBusy = false; controls.forEach(control => control.disabled = false);
+            ivPinBusy = false; setIvPinControls();
             selectIvPinField('iv-pin-value');
         }
     }
@@ -1598,6 +1661,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
 
     async function checkLocationAndInit() {
         const epoch = ++ivAccessEpoch;
+        ++ivPinModalEpoch;
         document.getElementById('iv-pin-modal').style.display = 'none';
         document.getElementById('iv-pin-form').reset();
         ivCanEditOrder = false;
