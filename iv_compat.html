@@ -1344,7 +1344,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
     // ==========================================
     // 📍 ACCESS: บัญชีที่ยืนยันแล้ว หรือพิกัดผู้ใช้ทั่วไปภายใน 2 กม.
     // ==========================================
-    // Registered accounts may enter from any location; guests retain the 2 km rule.
+    // Verified accounts enter anywhere; approved networks skip GPS for guests.
     const TARGET_LAT = 13.7665;
     const TARGET_LNG = 100.5272;
     const MAX_DISTANCE_KM = 2.0;
@@ -1415,7 +1415,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         document.getElementById('admin-drug-order-group').hidden = true;
         document.getElementById('main-layout').style.display = 'none';
         document.getElementById('admin-modal').style.display = 'none';
-        showGeoError('<h2>กำลังตรวจสอบสิทธิ์เข้าใช้งาน…</h2><p>บัญชีที่เข้าสู่ระบบใช้ได้จากทุกพื้นที่ ผู้ใช้ทั่วไปต้องตรวจพิกัดภายในรัศมี 2 กม.</p>', false);
+        showGeoError('<h2>กำลังตรวจสอบสิทธิ์เข้าใช้งาน…</h2><p>เข้าใช้ได้ด้วยบัญชี เครือข่ายที่อนุญาต หรือพิกัดภายในรัศมี 2 กม.</p>', false);
         let timer;
         try {
             // getUser verifies with Auth; a cached session alone does not grant the exception.
@@ -1434,6 +1434,13 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
             // Failed verification falls back to the existing guest location rule.
         } finally { clearTimeout(timer); }
         if (epoch !== ivAccessEpoch) return;
+        showGeoError('<h2>กำลังตรวจสอบเครือข่าย…</h2><p>เครือข่ายที่อนุญาตเข้าใช้งานได้โดยไม่ต้องตรวจพิกัด</p>');
+        const approvedNetwork = await isIvNetworkAllowed();
+        if (epoch !== ivAccessEpoch) return;
+        if (approvedNetwork) {
+            await allowIvAccess(epoch);
+            return;
+        }
         showGeoError('<h2>กำลังตรวจสอบพื้นที่ให้บริการ…</h2><p>กรุณาอนุญาตให้เว็บไซต์เข้าถึงตำแหน่ง เพื่อใช้งานในรัศมี 2 กม.</p>');
         if (!navigator.geolocation) {
             showGeoError('<h2>เบราว์เซอร์นี้ไม่รองรับการระบุตำแหน่ง</h2><p>กรุณาใช้เบราว์เซอร์ที่รองรับ หรือเข้าสู่ระบบด้วยบัญชีที่มีอยู่</p>');
@@ -1456,6 +1463,29 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
                 : 'อุปกรณ์ไม่สามารถหาพิกัดได้ในขณะนี้ กรุณาลองใหม่หรือเข้าสู่ระบบ';
             showGeoError(`<h2>ไม่สามารถระบุตำแหน่งได้</h2><p>${encodeHTML(explanation)}</p>`);
         }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    }
+
+    async function isIvNetworkAllowed() {
+        const controller = new AbortController();
+        let timer;
+        try {
+            return await Promise.race([
+                (async () => {
+                    const response = await fetch('/api/iv-network-access', {
+                        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal
+                    });
+                    if (!response.ok) return false;
+                    const data = await response.json();
+                    return data?.allowed === true;
+                })(),
+                new Promise(resolve => {
+                    timer = setTimeout(() => { controller.abort(); resolve(false); }, 4000);
+                })
+            ]);
+        } catch (_) {
+            // A missing/unreachable endpoint must keep the GPS/login options.
+            return false;
+        } finally { clearTimeout(timer); }
     }
 
     // Haversine distance, in kilometres.
