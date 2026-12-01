@@ -88,6 +88,17 @@ async function openPage(file, run, fixtureOptions = {}) {
         window.__geoMode = fixtureOptions.geoMode || 'inside';
         window.__geoCalls = 0;
         window.__geoPending = [];
+        window.__ivNetworkCalls = 0;
+        const nativeFetch = window.fetch;
+        window.fetch = (input, options) => {
+            if (input === '/api/iv-network-access') {
+                window.__ivNetworkCalls++;
+                if (fixtureOptions.ivNetworkHang) return new Promise((resolve, reject) => {
+                    options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+                });
+            }
+            return nativeFetch(input, options);
+        };
         window.__mockClient = {
             from: query, rpc: async () => ({ data: null, error: null }),
             auth: { getSession: async () => ({ data: { session: { user: { email: 'test@example.test' } } } }),
@@ -116,6 +127,10 @@ async function openPage(file, run, fixtureOptions = {}) {
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.hostname === 'ramaclinic.test') {
+            if (url.pathname === '/api/iv-network-access') return route.fulfill({
+                status: fixtureOptions.ivNetworkStatus || 200, contentType: 'application/json',
+                body: fixtureOptions.ivNetworkMalformed ? 'not JSON' : JSON.stringify({ allowed: fixtureOptions.ivNetworkAllowed ?? false })
+            });
             const filePath = path.join(root, decodeURIComponent(url.pathname));
             if (!filePath.startsWith(root + path.sep) || !fs.existsSync(filePath)) return route.fulfill({ status: 404, body: '' });
             return route.fulfill({ contentType: filePath.endsWith('.js') ? 'text/javascript' : 'text/html', body: fs.readFileSync(filePath) });
@@ -2219,4 +2234,61 @@ test('nutrient routing rejects duplicate keys across groups without losing confl
         assert.equal(result.writesAfterConflict, 0); assert.equal(result.writes, 0);
         assert.equal(result.open, 'block'); assert.deepEqual(result.draft, ['3', '4']);
     });
+});
+
+for (const geoMode of ['unsupported', 'timeout', 'outside']) {
+    test(`IV approved network bypasses ${geoMode} GPS without granting editor access`, async () => {
+        await openPage('iv_compat', async page => {
+            await page.waitForFunction(() => allDrugNames.length > 0);
+            assert.equal(await page.locator('#main-layout').isVisible(), true);
+            assert.equal(await page.locator('#geo-overlay').isVisible(), false);
+            assert.equal(await page.evaluate(() => window.__geoCalls), 0);
+            assert.equal(await page.evaluate(() => ivCanEditOrder), false);
+            assert.equal(await page.evaluate(() => document.getElementById('admin-drug-order-group').hidden), true);
+            const writes = await page.evaluate(async () => { await saveAdminDrug(); return window.__writes.length; });
+            assert.equal(writes, 0);
+        }, { ivSignedOut: true, ivNetworkAllowed: true, geoMode });
+    });
+}
+
+for (const options of [{ ivNetworkStatus: 503 }, { ivNetworkMalformed: true }, { ivNetworkAllowed: 'true' }, { ivNetworkHang: true }]) {
+    test(`IV network failure retains guest geofencing: ${JSON.stringify(options)}`, async () => {
+        await openPage('iv_compat', async page => {
+            await page.waitForFunction(() => window.__geoCalls === 1);
+            assert.equal(await page.locator('#main-layout').isVisible(), false);
+            assert.equal(await page.evaluate(() => allDrugNames.length), 0);
+            assert.equal(await page.locator('#geo-overlay form').count(), 1);
+        }, { ...options, ivSignedOut: true, geoMode: 'outside' });
+    });
+}
+
+test('IV verified login skips network checks and sign-out on an approved network revokes editor status', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => allDrugNames.length > 0);
+        assert.equal(await page.evaluate(() => window.__ivNetworkCalls), 0);
+        await page.evaluate(() => window.__mockClient.auth.signOut());
+        await page.waitForFunction(() => window.__ivNetworkCalls === 1 && document.getElementById('main-layout').style.display === 'block');
+        assert.equal(await page.evaluate(() => ivCanEditOrder), false);
+        assert.equal(await page.evaluate(() => window.__geoCalls), 0);
+    }, { ivNetworkAllowed: true, geoMode: 'unsupported' });
+});
+
+test('IV stale network approval cannot override a newer denied access check', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => window.__geoCalls === 1);
+        await page.evaluate(() => {
+            window.__savedFetch = window.fetch;
+            window.fetch = () => new Promise(resolve => window.__finishNetwork = resolve);
+            window.__pendingAccessCheck = checkLocationAndInit();
+        });
+        await page.waitForFunction(() => typeof window.__finishNetwork === 'function');
+        await page.evaluate(async () => {
+            window.fetch = window.__savedFetch;
+            await checkLocationAndInit();
+            window.__finishNetwork({ ok: true, json: async () => ({ allowed: true }) });
+            await window.__pendingAccessCheck;
+        });
+        assert.equal(await page.locator('#main-layout').isVisible(), false);
+        assert.equal(await page.evaluate(() => allDrugNames.length), 0);
+    }, { ivSignedOut: true, geoMode: 'outside' });
 });
