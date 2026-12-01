@@ -115,8 +115,9 @@ async function openPage(file, run, fixtureOptions = {}) {
                 signOut: async () => { window.__verifiedIvUser = null; window.__authCallbacks.forEach(callback => callback('SIGNED_OUT', null)); return { error: null }; }
             }
         };
-        Object.defineProperty(navigator, 'geolocation', { value: fixtureOptions.geoMode === 'unsupported' ? undefined : { getCurrentPosition: (yes, no) => {
+        Object.defineProperty(navigator, 'geolocation', { value: fixtureOptions.geoMode === 'unsupported' ? undefined : { getCurrentPosition: (yes, no, options) => {
             window.__geoCalls++;
+            window.__geoOptions = structuredClone(options);
             if (window.__geoMode === 'deferred') { window.__geoPending.push({ yes, no }); return; }
             if (window.__geoMode === 'denied') return no({ code: 1 });
             if (window.__geoMode === 'timeout') return no({ code: 3 });
@@ -2292,3 +2293,22 @@ test('IV stale network approval cannot override a newer denied access check', as
         assert.equal(await page.evaluate(() => allDrugNames.length), 0);
     }, { ivSignedOut: true, geoMode: 'outside' });
 });
+
+for (const geoMode of ['inside', 'outside']) {
+    test(`IV fresh estimated location uses a 30-second wait and keeps the radius rule: ${geoMode}`, async () => {
+        await openPage('iv_compat', async page => {
+            await page.waitForFunction(() => window.__geoCalls === 1);
+            assert.deepEqual(await page.evaluate(() => window.__geoOptions), {
+                enableHighAccuracy: false, timeout: 30000, maximumAge: 0
+            });
+            if (geoMode === 'inside') {
+                await page.waitForFunction(() => allDrugNames.length > 0);
+                assert.equal(await page.locator('#main-layout').isVisible(), true);
+                assert.equal(await page.evaluate(() => ivCanEditOrder), false);
+            } else {
+                assert.equal(await page.locator('#main-layout').isVisible(), false);
+                assert.match(await page.locator('#geo-overlay').textContent(), /อยู่นอกพื้นที่ให้บริการ/);
+            }
+        }, { ivSignedOut: true, geoMode });
+    });
+}

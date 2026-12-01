@@ -4,7 +4,7 @@ Access is checked in this order:
 
 1. A verified, non-anonymous Supabase account can enter from any location and retains existing editor rights.
 2. A guest whose request reaches Vercel with public IPv4 **202.28.179.24** can enter without browser location permission. This does not grant an account, token, or editor access.
-3. Other guests retain the existing location check within 2 km. Login remains available if location cannot be obtained.
+3. Other guests use a fresh browser location estimate with `enableHighAccuracy: false`, a 30-second timeout and no cached position. This allows the browser to choose available location sources without requesting high accuracy; it does not force a particular provider or guarantee success on LAN. The existing 2 km distance limit is unchanged. Login remains available if location cannot be obtained.
 
 `api/iv-network-access.js` is a zero-dependency Vercel Node.js function at `/api/iv-network-access`. It checks the single `x-vercel-forwarded-for` value supplied by Vercel, and only trusts it when `VERCEL=1`. It matches the exact approved IPv4 (including its IPv4-mapped IPv6 representation); adjacent addresses and address chains are denied. It never accepts an IP from a query, body, `x-forwarded-for`, `x-real-ip`, or `cf-connecting-ip` fallback.
 

@@ -1441,11 +1441,13 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
             await allowIvAccess(epoch);
             return;
         }
-        showGeoError('<h2>กำลังตรวจสอบพื้นที่ให้บริการ…</h2><p>กรุณาอนุญาตให้เว็บไซต์เข้าถึงตำแหน่ง เพื่อใช้งานในรัศมี 2 กม.</p>');
+        showGeoError('<h2>กำลังประมาณตำแหน่ง…</h2><p>กรุณาอนุญาตให้เว็บไซต์เข้าถึงตำแหน่ง ระบบจะรอได้สูงสุด 30 วินาที เพื่อใช้งานในรัศมี 2 กม.</p>');
         if (!navigator.geolocation) {
             showGeoError('<h2>เบราว์เซอร์นี้ไม่รองรับการระบุตำแหน่ง</h2><p>กรุณาใช้เบราว์เซอร์ที่รองรับ หรือเข้าสู่ระบบด้วยบัญชีที่มีอยู่</p>');
             return;
         }
+        // Use the browser's available estimate without requesting high accuracy.
+        // Keep the existing radius and require a fresh, uncached result.
         navigator.geolocation.getCurrentPosition(position => {
             if (epoch !== ivAccessEpoch) return;
             const latitude = position.coords.latitude, longitude = position.coords.longitude;
@@ -1462,7 +1464,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
                 : error.code === 3 ? 'หมดเวลารอพิกัด กรุณาลองใหม่ หรือเข้าสู่ระบบหากใช้เครื่องที่หาพิกัดไม่ได้'
                 : 'อุปกรณ์ไม่สามารถหาพิกัดได้ในขณะนี้ กรุณาลองใหม่หรือเข้าสู่ระบบ';
             showGeoError(`<h2>ไม่สามารถระบุตำแหน่งได้</h2><p>${encodeHTML(explanation)}</p>`);
-        }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+        }, { enableHighAccuracy: false, timeout: 30000, maximumAge: 0 });
     }
 
     async function isIvNetworkAllowed() {
