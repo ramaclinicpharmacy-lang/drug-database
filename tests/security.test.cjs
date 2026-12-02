@@ -61,6 +61,11 @@ async function openPage(file, run, fixtureOptions = {}) {
             drug_nlem_mapping: drug.drug_nlem_mapping, drug_contents: drug.drug_contents,
             drug_administrations: drug.drug_administrations, external_links: [{ id: 1, title: text, category: text, description: text, url: 'javascript:window.__xss=1' }]
         };
+        if (fixtureOptions.prefillRows) {
+            const sampleDrug = window.__fixtures.drugs[0], sampleNutrients = window.__fixtures.enteral_nutrients[0];
+            window.__fixtures.drugs = fixtureOptions.prefillRows.map(row => ({...sampleDrug,...row}));
+            window.__fixtures.enteral_nutrients = fixtureOptions.prefillRows.map(row => ({...sampleNutrients,drug_code:row.drug_code}));
+        }
         window.__writes = [];
         function query(table) {
             const q = { operation: 'select', first: 0, singleRow: false };
@@ -163,7 +168,7 @@ async function openPage(file, run, fixtureOptions = {}) {
         return route.fulfill({ body: '', contentType: route.request().resourceType() === 'script' ? 'text/javascript' : 'text/plain' });
     });
     try {
-        await page.goto(`http://ramaclinic.test/${file}.html`);
+        await page.goto(`http://ramaclinic.test/${file}.html${fixtureOptions.query || ''}`);
         await run(page);
         assert.deepEqual(errors, [], 'page must not throw JavaScript errors');
         assert.equal(await page.evaluate(() => window.__xss), undefined, 'payload must never execute');
@@ -2719,5 +2724,48 @@ test('nutrition copy loads all target pages and displays its dialog on mobile', 
         assert.equal(await page.locator('#nutrition-copy-target option').evaluateAll(options=>options.some(o=>o.value==='OTHER')),false);
         await page.screenshot({path:'/tmp/nutrition-copy-mobile.png'});
         const box=await page.locator('#nutrition-copy-modal').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=390);
+    });
+});
+
+
+const ensureName = 'Ensure Plus Advance 220 ml';
+const prefillFoodRows = [
+    {drug_code:'OTHER',drug_name:'ENSP-S-',trade_name:'Other',strength:'500 ml',dosage_form:'Oral solution',drug_type:'enteral nutrition',statuscode:'online',is_active:true},
+    {drug_code:'ENSP-S-',drug_name:ensureName,trade_name:'Ensure Plus Advance',strength:'220 ml',dosage_form:'Oral solution',drug_type:'enteral nutrition',statuscode:'online',is_active:true}
+];
+for (const focus of ['ENSP-S-', ensureName, 'อาหารทางการแพทย์ [Ensure Plus Advance 220 ml] Oral solution']) {
+    test(`enteral prefill filters and selects the product on initial load: ${focus}`, async () => {
+        await openPage('enteral_compare', async page => {
+            await page.waitForFunction(() => allEnteralDrugs.length === 2 && document.querySelectorAll('.product-cb:checked').length === 1);
+            assert.equal(await page.locator('#product-name-filter').inputValue(),ensureName);
+            assert.deepEqual(await page.locator('.product-cb:checked').evaluateAll(nodes=>nodes.map(n=>n.value)),['ENSP-S-']);
+            assert.deepEqual(await page.locator('#product-selector label:not([hidden])').allTextContents(),[ensureName]);
+            assert.match(await page.locator('#compare-table').innerText(),/Ensure Plus Advance/);
+        }, {prefillRows:prefillFoodRows,query:'?code='+encodeURIComponent(focus)});
+    });
+}
+
+test('enteral prefill does not guess when a legacy name is ambiguous or missing', async () => {
+    for (const focus of ['Ensure','UNKNOWN']) {
+        await openPage('enteral_compare', async page => {
+            await page.waitForFunction(() => allEnteralDrugs.length === 2 && document.getElementById('product-name-filter').value.length > 0);
+            assert.equal(await page.locator('.product-cb:checked').count(),0);
+            assert.equal(await page.locator('#product-name-filter').inputValue(),focus);
+        }, {prefillRows:[prefillFoodRows[1],{...prefillFoodRows[1],drug_code:'SECOND',drug_name:'Ensure Gold 220 ml',trade_name:'Ensure Gold'}],query:'?code='+encodeURIComponent(focus)});
+    }
+});
+
+test('main calculator and preparation links send the real code rather than the formatted title', async () => {
+    await openPage('index', async page => {
+        await page.waitForFunction(() => allDrugsRaw.length > 0);
+        await page.evaluate(code => { window.__openedCompare=[];window.open=(url,target)=>window.__openedCompare.push({url,target});openNutriCalc(code); },code);
+        await page.locator('#nutri-calc-modal button').filter({hasText:'เปรียบเทียบสารอาหารเชิงลึก'}).click();
+        await page.evaluate(code => {closeModal('nutri-calc-modal');openNutriAdmin(code,'Source');},code);
+        await page.locator('#nutri-admin-modal button').filter({hasText:'เทียบสารอาหารเชิงลึก'}).click();
+        const opened=await page.evaluate(() => window.__openedCompare);
+        assert.equal(opened.length,2);
+        for (const item of opened) assert.equal(new URL(item.url,'http://ramaclinic.test/').searchParams.get('code'),code);
+        await page.evaluate(() => {openNutriCalc('NOT-FOUND');openEnteralCompare(document.getElementById('nutri-calc-code').value);});
+        assert.equal(await page.evaluate(() => window.__openedCompare.length),2);
     });
 });

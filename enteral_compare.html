@@ -477,7 +477,7 @@
             // A unique order also keeps equal product names from shifting across pages.
             while (true) {
                 const { data, error } = await supabaseClient.from('drugs')
-                    .select('drug_code, drug_name, drug_type, statuscode, special_note, nutrition_configs(product_type, grams_per_scoop, scoops_per_serving, serving_volume_ml, serving_kcal, protein_per_serving, carb_per_serving, fat_per_serving, preparation_note)')
+                    .select('drug_code, drug_name, trade_name, strength, dosage_form, drug_type, statuscode, special_note, nutrition_configs(product_type, grams_per_scoop, scoops_per_serving, serving_volume_ml, serving_kcal, protein_per_serving, carb_per_serving, fat_per_serving, preparation_note)')
                     .eq('is_active', true)
                     .order('drug_code', { ascending: true })
                     .range(from, from + pageSize - 1);
@@ -678,17 +678,31 @@
         }
 
         function autoSelectFromUrl() {
-            const params = new URLSearchParams(window.location.search);
-            const focusCode = params.get('code');
-            if (focusCode) {
-                const match = allEnteralDrugs.find(d => 
-                    d.drug_code === focusCode || 
-                    (d.drug_name && d.drug_name.includes(focusCode))
-                );
-                if (match) {
-                    const cb = document.getElementById('sel-' + match.drug_code);
-                    if(cb) cb.checked = true;
+            const focus = new URLSearchParams(window.location.search).get('code');
+            if (focus && focus.trim()) {
+                const normalize = value => String(value || '').normalize('NFKC').toLocaleLowerCase('th').replace(/\s+/g, ' ').trim();
+                const unique = candidates => candidates.length === 1 ? candidates[0] : null;
+                // Real product codes take precedence over names on other products.
+                let match = allEnteralDrugs.find(drug => drug.drug_code === focus);
+                const bracket = focus.match(/\[([^\]]+)\]\s*(.*)$/);
+                if (!match) match = unique(allEnteralDrugs.filter(drug => normalize(drug.drug_name) === normalize(focus)));
+                if (!match && bracket) {
+                    // Legacy calculator links used the formatted title, e.g.
+                    // อาหารทางการแพทย์ [Ensure Plus Advance 220 ml] Oral solution.
+                    const name = normalize(bracket[1]), form = normalize(bracket[2]);
+                    match = unique(allEnteralDrugs.filter(drug => {
+                        const trade = normalize([drug.trade_name, drug.strength].filter(Boolean).join(' '));
+                        return (normalize(drug.drug_name) === name || trade === name) && (!form || !drug.dosage_form || normalize(drug.dosage_form) === form);
+                    }));
                 }
+                if (!match && !bracket) match = unique(allEnteralDrugs.filter(drug => normalize(drug.drug_name).includes(normalize(focus))));
+                // Prefill the actual name so the name-only filter can find a code match.
+                document.getElementById('product-name-filter').value = match?.drug_name || bracket?.[1] || focus;
+                if (match) {
+                    const checkbox = document.getElementById('sel-' + match.drug_code);
+                    if (checkbox) checkbox.checked = true;
+                }
+                filterProductNames();
             }
             renderTable();
         }
