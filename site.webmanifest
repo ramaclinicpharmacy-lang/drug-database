@@ -1,0 +1,26 @@
+{
+  "id": "/rama-clinic-db",
+  "name": "Rama Clinic DB",
+  "short_name": "Rama Clinic",
+  "description": "ฐานข้อมูลยาสำหรับเภสัชกรคลินิก",
+  "lang": "th",
+  "start_url": "/index.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#5b46d9",
+  "icons": [
+    {
+      "src": "/icons/rama-clinic-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/rama-clinic-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
