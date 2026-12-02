@@ -1949,7 +1949,7 @@ async function setupIvOrderTest(page) {
     });
 }
 
-test('IV custom order applies to primary names, aliases, pair selectors, and the admin list', async () => {
+test('IV weight ranks search names and aliases while pair selectors and admin lists stay alphabetical', async () => {
     await openPage('iv_compat', async page => {
         await setupIvOrderTest(page);
         await page.locator('#iv-search-input').fill('hydrocortisone');
@@ -1963,9 +1963,9 @@ test('IV custom order applies to primary names, aliases, pair selectors, and the
             return { suggestions, pairNames, adminNames };
         });
         assert.equal(result.suggestions[0], 'Hydrocortisone Sodium Succinate');
-        assert.equal(result.pairNames[0], 'Hydrocortisone Sodium Succinate');
-        assert.equal(result.adminNames[0], 'Hydrocortisone Sodium Succinate');
-        assert.ok(result.pairNames.indexOf('Hydrocortisone Other') < result.pairNames.indexOf('Hydrocortisone Sodium Phosphate'), 'ties sort by name');
+        assert.deepEqual(result.pairNames, ['Hydrocortisone Other', 'Hydrocortisone Sodium Phosphate', 'Hydrocortisone Sodium Succinate']);
+        assert.deepEqual(result.adminNames, result.pairNames);
+        assert.ok(result.pairNames.indexOf('Hydrocortisone Other') < result.pairNames.indexOf('Hydrocortisone Sodium Phosphate'), 'pair selectors ignore weights');
         await page.locator('#iv-search-input').fill('hydro');
         await page.locator('#iv-search-input').press('End');
         assert.equal(await page.locator('#iv-suggestions .suggestion-item').first().innerText(), 'Hydrocortisone Sodium Succinate');
@@ -2013,6 +2013,8 @@ test('IV order editing validates values, retains failed drafts, prevents duplica
             document.getElementById('iv-search-input').value = 'hydrocortisone'; showIvSuggestions();
         });
         assert.equal(await page.locator('#iv-suggestions .suggestion-item').first().innerText(), 'Hydrocortisone Sodium Phosphate');
+        assert.deepEqual(await page.locator('#admin-drug-a option').evaluateAll(options => options.slice(1).map(o => o.value)), ['Hydrocortisone Other', 'Hydrocortisone Sodium Phosphate', 'Hydrocortisone Sodium Succinate']);
+        assert.equal(await page.locator('#admin-drug-table-container tr').nth(1).locator('td').first().textContent(), 'Hydrocortisone Other');
         const writes = await page.evaluate(() => window.__writes.filter(w => w.table === 'drug_for_iv_compat'));
         assert.equal(writes.at(-1).operation, 'update');
         assert.deepEqual(writes.at(-1).payload, { aliases: 'hydro phosphate', display_order: 800 });
@@ -2564,4 +2566,29 @@ test('IV delayed hint fetch cannot update a closed or newer PIN dialog', async (
         assert.equal(await page.locator('#iv-pin-hint-display').textContent(),'คำใบ้: latest');
         await page.screenshot({path:'/tmp/iv-hint-entry-mobile.png'});
     }, {ivSignedOut:true,geoMode:'denied'});
+});
+
+
+test('IV selected chips and result names sort alphabetically without changing selection order or removal targets', async () => {
+    await openPage('iv_compat', async page => {
+        await page.waitForFunction(() => allDrugNames.length > 0);
+        await page.evaluate(() => {
+            ivSelectedDrugs = [{code:'Z',name:'Zeta'}, {code:'A',name:'Alpha'}, {code:'B',name:'Beta'}];
+            window.__fixtures.iv_compatibility = [
+                {drug_a:'Z',drug_b:'A',y_site_result:'C'},
+                {drug_a:'Z',drug_b:'B',y_site_result:'C'},
+                {drug_a:'A',drug_b:'B',y_site_result:'C'}
+            ];
+            renderIvSelectedList();
+        });
+        assert.deepEqual(await page.locator('#iv-selected-drugs .drug-chip').allTextContents(), ['💊 Alpha ✖', '💊 Beta ✖', '💊 Zeta ✖']);
+        await page.locator('#btn-analyze').click();
+        assert.deepEqual(await page.locator('#iv-lines-container .line-badge').allTextContents(), ['Alpha','Beta','Zeta']);
+        const pairs=await page.locator('#iv-pairs-container .pair-header').allTextContents();
+        assert.deepEqual(pairs.map(s => s.trim().replace(/\s+/g,' ')), ['Alpha & Beta','Alpha & Zeta','Beta & Zeta']);
+        assert.deepEqual(await page.evaluate(() => ivSelectedDrugs.map(d => d.code)), ['Z','A','B']);
+        await page.locator('#iv-selected-drugs .drug-chip .remove').first().click();
+        assert.deepEqual(await page.evaluate(() => ivSelectedDrugs.map(d => d.code)), ['Z','B']);
+        assert.deepEqual(await page.locator('#iv-selected-drugs .drug-chip').allTextContents(), ['💊 Beta ✖','💊 Zeta ✖']);
+    });
 });
