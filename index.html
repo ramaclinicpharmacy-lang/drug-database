@@ -1017,7 +1017,7 @@
             <div style="display:flex; gap:10px; margin-top:15px;">
                 <button class="btn btn-success" style="flex:2; height:42px;" onclick="saveNutriConfig()">💾 บันทึกตั้งค่า</button>
                 <button class="btn btn-outline" style="flex:1; height:42px; color:red; border-color:red;" onclick="deleteNutriConfig()">🗑️ ลบค่า</button>
-                <button class="btn" style="flex:2; height:42px; background:#6366f1; color:white;" onclick="window.open('enteral_compare.html?code=' + encodeURIComponent(document.getElementById('nutri-admin-code').value), '_blank')">📊 เทียบสารอาหารเชิงลึก</button>
+                <button class="btn" style="flex:2; height:42px; background:#6366f1; color:white;" onclick="openEnteralCompare(document.getElementById('nutri-admin-code').value)">📊 เทียบสารอาหารเชิงลึก</button>
             </div>
         </div>
         <button type="button" class="btn btn-outline nutrition-copy-trigger" style="width:100%;margin-top:10px;" onclick="openNutritionCopy(document.getElementById('nutri-admin-code').value)">📋 คัดลอกข้อมูลอาหารไปรหัสอื่น</button>
@@ -1028,6 +1028,7 @@
 <div id="nutri-calc-modal" class="modal">
     <div class="modal-content" style="max-width: 450px;">
         <h3 style="color:#166534; margin-top:0;">🧮 คำนวณสัดส่วนชงอาหาร</h3>
+        <input type="hidden" id="nutri-calc-code">
         <h4 id="nutri-calc-name" style="margin-bottom: 10px; color:var(--dark);"></h4>
         <div id="nutri-calc-info" style="font-size:0.85rem; color:gray; margin-bottom:15px;"></div>
 
@@ -1095,7 +1096,7 @@
             
             <div id="nutri-res-note" style="margin-top:10px; font-size:0.8rem; color:#065f46;"></div>
         </div>
-        <button class="btn" style="width:100%; margin-top:15px; height:42px; background:#6366f1; color:white;" onclick="window.open('enteral_compare.html?code=' + encodeURIComponent(document.getElementById('nutri-calc-name').innerText), '_blank')">📊 เปรียบเทียบสารอาหารเชิงลึกกับสูตรอื่น</button>
+        <button class="btn" style="width:100%; margin-top:15px; height:42px; background:#6366f1; color:white;" onclick="openEnteralCompare(document.getElementById('nutri-calc-code').value)">📊 เปรียบเทียบสารอาหารเชิงลึกกับสูตรอื่น</button>
         <button class="btn btn-outline" style="width:100%; margin-top:10px; height:42px;" onclick="closeModal('nutri-calc-modal')">ปิดหน้าต่าง</button>
     </div>
 </div>
@@ -4762,8 +4763,14 @@ async function fetchLogs() {
     // -------------------------------------------------------------
     let activeNutriConfig = null;
 
+    function openEnteralCompare(code) {
+        if (!code || !allDrugsRaw.some(drug => drug.drug_code === code)) return;
+        window.open('enteral_compare.html?code=' + encodeURIComponent(code), '_blank', 'noopener');
+    }
+
     function openNutriCalc(code) {
         const drug = allDrugsRaw.find(d => d.drug_code === code);
+        document.getElementById('nutri-calc-code').value = drug?.drug_code || '';
         resetNutriCalcResults();
         activeNutriConfig = null;
         const configData = drug ? drug.nutrition_configs : null;
