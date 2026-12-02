@@ -2595,3 +2595,129 @@ test('IV selected chips and result names sort alphabetically without changing se
         assert.deepEqual(await page.locator('#iv-selected-drugs .drug-chip').allTextContents(), ['💊 Beta ✖','💊 Zeta ✖']);
     });
 });
+
+async function setupNutritionCopy(page, {existing = false} = {}) {
+    await page.waitForFunction(() => typeof allEnteralDrugs !== 'undefined' ? allEnteralDrugs.length > 0 : allDrugsRaw.length > 0);
+    await page.evaluate(({code,existing}) => {
+        window.__nutritionCopyCalls=[];
+        const source=window.__fixtures.drugs[0];
+        source.nutrition_configs={...source.nutrition_configs,drug_code:code};
+        source.enteral_nutrients={drug_code:code};
+        window.__fixtures.drugs.push({drug_code:'COPY-TARGET',drug_name:'ปลายทาง <img src=x onerror="window.__xss=1">',drug_type:'enteral nutrition',is_active:true,statuscode:'online',
+            nutrition_configs:existing?{drug_code:'COPY-TARGET'}:null,enteral_nutrients:existing?[{drug_code:'COPY-TARGET'}]:[]});
+        window.__mockClient.rpc = (name,args) => {
+            window.__nutritionCopyCalls.push({name,args});
+            if(window.__copyDeferred) return new Promise(resolve => window.__finishCopy=resolve);
+            if(window.__copyFail) return Promise.resolve({data:null,error:{message:'<img src=x> failed copy'}});
+            return Promise.resolve({data:{source_code:args.p_source_code,target_code:args.p_target_code,copied_preparation:args.p_copy_preparation,copied_nutrients:args.p_copy_nutrients,
+                preparation:args.p_copy_preparation?{drug_code:args.p_target_code,product_type:'powder',serving_kcal:250,serving_volume_ml:250,grams_per_scoop:5,scoops_per_serving:5}:null,
+                nutrients:args.p_copy_nutrients?{drug_code:args.p_target_code,base_kcal:263,macros:{'Protein (g)':'10.00','Trace':'<0.01 mg'},vitamins:{},minerals:{},specials:{}}:null},error:null});
+        };
+    }, {code,existing});
+}
+
+for (const file of ['index','enteral_compare']) {
+    test(`${file}: nutrition copy selects another code and copies preparation and detailed label values together`, async () => {
+        await openPage(file, async page => {
+            await setupNutritionCopy(page);
+            await page.evaluate(code => { isAdmin=true; if(typeof allEnteralDrugs!=='undefined')openNutriAdmin(code);else openNutriAdmin(code,'source'); },code);
+            await page.locator('#nutri-admin-modal .nutrition-copy-trigger').click();
+            await page.waitForFunction(() => !document.getElementById('nutrition-copy-target').disabled);
+            assert.equal(await page.locator('#nutrition-copy-modal').isVisible(),true);
+            assert.equal(await page.locator('#nutrition-copy-preparation').isChecked(),true);
+            assert.equal(await page.locator('#nutrition-copy-nutrients').isChecked(),true);
+            assert.equal(await page.locator('#nutrition-copy-target option').evaluateAll((options,code) => options.some(o=>o.value===code),code),false);
+            await page.locator('#nutrition-copy-search').fill('COPY-TARGET');
+            await page.locator('#nutrition-copy-target').selectOption('COPY-TARGET');
+            await page.locator('#nutrition-copy-submit').click();
+            await page.waitForFunction(() => document.getElementById('nutrition-copy-status').textContent.includes('✅'));
+            const call=await page.evaluate(() => window.__nutritionCopyCalls[0]);
+            assert.equal(call.name,'copy_nutrition_between_codes');
+            assert.deepEqual(call.args,{p_source_code:code,p_target_code:'COPY-TARGET',p_copy_preparation:true,p_copy_nutrients:true,p_overwrite:false});
+            assert.equal(await page.locator('#nutrition-copy-submit').isDisabled(),true);
+            assert.equal(await page.locator('#nutrition-copy-modal img').count(),0);
+            if(file==='enteral_compare')assert.deepEqual(await page.evaluate(() => nutrientsData['COPY-TARGET'].macros),{'Protein (g)':'10.00',Trace:'<0.01 mg'});
+        });
+    });
+}
+
+test('nutrition copy requires overwrite confirmation, retains failures and blocks duplicate submissions', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutritionCopy(page,{existing:true});
+        await page.evaluate(code => openNutritionCopy(code),code);
+        await page.locator('#nutrition-copy-target').selectOption('COPY-TARGET');
+        await page.locator('#nutrition-copy-preparation').uncheck();
+        await page.locator('#nutrition-copy-submit').click();
+        assert.equal(await page.evaluate(() => window.__nutritionCopyCalls.length),0);
+        assert.match(await page.locator('#nutrition-copy-status').textContent(),/ยืนยัน/);
+        await page.locator('#nutrition-copy-overwrite').check();
+        await page.evaluate(() => window.__copyFail=true);
+        await page.locator('#nutrition-copy-submit').click();
+        await page.waitForFunction(() => !document.getElementById('nutrition-copy-submit').disabled);
+        assert.equal(await page.locator('#nutrition-copy-target').inputValue(),'COPY-TARGET');
+        assert.equal(await page.locator('#nutrition-copy-status img').count(),0);
+        await page.evaluate(() => {window.__copyFail=false;window.__copyDeferred=true;});
+        await page.locator('#nutrition-copy-submit').click();
+        await page.waitForFunction(() => typeof window.__finishCopy==='function');
+        await page.locator('#nutrition-copy-form').evaluate(form => form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+        assert.equal(await page.evaluate(() => window.__nutritionCopyCalls.length),2);
+        assert.equal(await page.locator('#nutrition-copy-close').isDisabled(),true);
+        assert.deepEqual(await page.evaluate(() => window.__nutritionCopyCalls.at(-1).args),{p_source_code:code,p_target_code:'COPY-TARGET',p_copy_preparation:false,p_copy_nutrients:true,p_overwrite:true});
+        await page.evaluate(() => window.__finishCopy({data:null,error:{message:'retry later'}}));
+        await page.waitForFunction(() => !document.getElementById('nutrition-copy-close').disabled);
+        await page.locator('#nutrition-copy-close').click();
+    });
+});
+
+test('nutrition copy handles cancellation, missing sections, stale loads and anonymous users without writes', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutritionCopy(page);
+        await page.evaluate(code => { window.__fixtures.drugs[0].enteral_nutrients=[];return openNutritionCopy(code); },code);
+        assert.equal(await page.locator('#nutrition-copy-nutrients').isDisabled(),true);
+        assert.equal(await page.locator('#nutrition-copy-nutrients').isChecked(),false);
+        await page.locator('#nutrition-copy-close').click();
+        assert.equal(await page.evaluate(() => window.__nutritionCopyCalls.length),0);
+        await page.evaluate(code => {
+            window.__copyOldGetUser=window.__mockClient.auth.getUser;
+            window.__mockClient.auth.getUser=()=>new Promise(resolve => window.__finishCopyUser=resolve);
+            window.__oldCopyOpen=openNutritionCopy(code);
+        },code);
+        await page.waitForFunction(() => typeof window.__finishCopyUser==='function');
+        await page.locator('#nutrition-copy-close').click();
+        await page.evaluate(async code => {
+            window.__mockClient.auth.getUser=window.__copyOldGetUser;
+            await openNutritionCopy(code);
+            window.__finishCopyUser({data:{user:{id:'old'}},error:null});await window.__oldCopyOpen;
+        },code);
+        assert.equal(await page.locator('#nutrition-copy-nutrients').isDisabled(),true);
+        await page.locator('#nutrition-copy-close').click();
+        await page.evaluate(async code => {
+            window.__verifiedIvUser={id:'anon',is_anonymous:true};await openNutritionCopy(code);
+        },code);
+        assert.match(await page.locator('#nutrition-copy-status').textContent(),/เข้าสู่ระบบ/);
+        assert.equal(await page.evaluate(() => window.__nutritionCopyCalls.length),0);
+    });
+});
+
+
+test('nutrition copy loads all target pages and displays its dialog on mobile', async () => {
+    await openPage('enteral_compare', async page => {
+        await setupNutritionCopy(page);
+        await page.setViewportSize({width:390,height:844});
+        await page.evaluate(code => {
+            const original=window.__mockClient.from;
+            window.__mockClient.from=table => {
+                const q=original(table);if(table!=='drugs')return q;
+                const all=[window.__fixtures.drugs[0],{drug_code:'OTHER',drug_name:'Medicine',drug_type:'drug'},window.__fixtures.drugs[1]];
+                let start=0; q.range=from=>{start=from;return q;};
+                q.then=(yes,no)=>Promise.resolve({data:structuredClone(all.slice(start,start+1)),error:null}).then(yes,no);
+                return q;
+            };
+            return openNutritionCopy(code);
+        },code);
+        assert.equal(await page.locator('#nutrition-copy-target option').evaluateAll(options=>options.some(o=>o.value==='COPY-TARGET')),true);
+        assert.equal(await page.locator('#nutrition-copy-target option').evaluateAll(options=>options.some(o=>o.value==='OTHER')),false);
+        await page.screenshot({path:'/tmp/nutrition-copy-mobile.png'});
+        const box=await page.locator('#nutrition-copy-modal').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=390);
+    });
+});

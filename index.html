@@ -14,6 +14,7 @@
     <script src="vendor/purify.min.js"></script>
     <script src="ui-safety.js"></script>
     <script src="nutrition-preparation.js"></script>
+    <script src="nutrition-copy.js"></script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-DN7JTHM116"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
@@ -1019,6 +1020,7 @@
                 <button class="btn" style="flex:2; height:42px; background:#6366f1; color:white;" onclick="window.open('enteral_compare.html?code=' + encodeURIComponent(document.getElementById('nutri-admin-code').value), '_blank')">📊 เทียบสารอาหารเชิงลึก</button>
             </div>
         </div>
+        <button type="button" class="btn btn-outline nutrition-copy-trigger" style="width:100%;margin-top:10px;" onclick="openNutritionCopy(document.getElementById('nutri-admin-code').value)">📋 คัดลอกข้อมูลอาหารไปรหัสอื่น</button>
         <button class="btn btn-outline" style="width:100%; margin-top:10px; height: 42px;" onclick="closeModal('nutri-admin-modal')">ปิดหน้าต่าง</button>
     </div>
 </div>
@@ -4699,6 +4701,18 @@ async function fetchLogs() {
         document.getElementById('nutri-admin-note').value = config.preparation_note || '';
         
         openModal('nutri-admin-modal');
+    }
+
+    function openNutritionCopy(code) {
+        if (!isAdmin || nutriConfigSaving) return;
+        const drug = allDrugsRaw.find(item => item.drug_code === code);
+        if (!drug) return;
+        return NutritionCopy.open({ client:supabaseClient, sourceCode:code, sourceName:drug.drug_name,
+            onCopied:async result => {
+                document.getElementById('nutri-calc-modal').style.display = 'none'; activeNutriConfig = null;
+                await fetchDrugs(result.target_code);
+            }
+        });
     }
 
     let nutriConfigSaving = false;
