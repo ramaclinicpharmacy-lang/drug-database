@@ -1,0 +1,13 @@
+# Copy nutrition to another code
+
+Signed-in editors can choose **คัดลอกข้อมูลอาหารไปรหัสอื่น** from preparation settings on the main page or comparison page. The comparison table and detailed nutrient editor also offer the action. Search the target by product code or name, select preparation data, detailed nutrients, or both, and choose **คัดลอกและบันทึก**. Sections missing from the saved source cannot be selected. The dialog explicitly copies saved data, preserving unsaved editor drafts.
+
+Targets include enteral products and existing nutrition-configured products, with inactive/offline status shown in the label. The source is excluded from target options. Existing target sections are identified before saving, and overwriting selected existing sections requires an explicit checkbox. Unselected sections stay unchanged. The source, target name/code, selected parts and overwrite choice remain visible before committing.
+
+`copy_nutrition_between_codes` runs as security invoker and requires a non-anonymous authenticated user. It retains existing table permissions/RLS and audit triggers. It copies all current preparation fields, including legacy columns, and detailed macros/vitamins/minerals/specials plus `base_kcal`. Numeric strings, units, operators, JSON nulls and original label values are not normalized or rescaled. Target timestamps are refreshed; source rows and unrelated product metadata are not modified.
+
+Both selected tables are copied in one transaction. Ordered parent/child locks serialize concurrent copies, and an unconfirmed conflicting insert also fails atomically. Missing source sections, inaccessible rows, validation failures and target write errors abort the entire copy, including audit rows. No existing target record is removed when a source section is missing.
+
+The shared `nutrition-copy.js` dialog prevents duplicate submissions, retains target/selection on errors, ignores cancelled/stale loads and separates confirmed copy success from a later display refresh failure. The comparison page updates its cache from confirmed returned rows; the main page reloads the destination card. Database tests cover preservation, source identity, selective overwrite, rollback/audits, RLS and guest/anonymous denial. Browser tests cover both entry pages, overwrite confirmation, exact payloads, failure retention, cancellation, stale loads, partial API pages, missing sections, literal HTML names and mobile layout.
+
+Deployment: applied `20261202072712_nutrition_copy.sql`. The live catalog relationship query succeeds, the RPC is discoverable, and anonymous execution is denied. No production product rows were copied during implementation or verification.

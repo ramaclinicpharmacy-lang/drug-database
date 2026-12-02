@@ -11,6 +11,7 @@
     <script src="vendor/purify.min.js"></script>
     <script src="ui-safety.js"></script>
     <script src="nutrition-preparation.js"></script>
+    <script src="nutrition-copy.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;700&display=swap" rel="stylesheet">
     <style>
@@ -235,6 +236,7 @@
                 <button class="btn btn-outline" style="flex:1; height:42px; color:red; border-color:red;" onclick="deleteNutriConfig()">🗑️ ลบค่า</button>
             </div>
         </div>
+        <button type="button" class="btn btn-outline nutrition-copy-trigger" style="width:100%;margin-top:10px;" onclick="openNutritionCopy(document.getElementById('nutri-admin-code').value)">📋 คัดลอกข้อมูลอาหารไปรหัสอื่น</button>
         <button class="btn btn-outline" style="width:100%; margin-top:10px; height: 42px;" onclick="closeNutriAdmin()">ปิดหน้าต่าง</button>
     </div>
 </div>
@@ -288,6 +290,7 @@
             <div style="display:flex; gap:10px; margin-top:20px; flex-wrap:wrap;">
                 <button class="btn btn-success" style="flex:2; min-width:200px;" onclick="saveNutrientData()">💾 บันทึกข้อมูลตามฉลาก</button>
                 <button class="btn btn-outline" style="flex:1; min-width:100px; border-color:var(--danger); color:var(--danger);" onclick="clearAllNutrients()">🗑️ ล้างทั้งหมด</button>
+                <button type="button" class="btn btn-outline nutrition-copy-trigger" onclick="openNutritionCopy(document.getElementById('admin-drug-code').value)">📋 คัดลอกไปรหัสอื่น</button>
                 <button class="btn btn-outline" style="flex:1; min-width:100px;" onclick="document.getElementById('admin-modal').style.display='none'">ยกเลิก</button>
             </div>
         </div>
@@ -630,6 +633,21 @@
     async function saveNutriConfig() { await persistNutriConfig(); }
     async function deleteNutriConfig() { await persistNutriConfig(true); }
 
+        function openNutritionCopy(code) {
+            if (!isAdmin || nutriConfigSaving || document.querySelector('#admin-modal .btn-success')?.disabled) return;
+            const drug = allEnteralDrugs.find(item => item.drug_code === code);
+            if (!drug) return;
+            return NutritionCopy.open({ client:supabaseClient, sourceCode:code, sourceName:drug.drug_name,
+                onCopied:async result => {
+                    const target = allEnteralDrugs.find(item => item.drug_code === result.target_code);
+                    if (target && result.copied_preparation) target.nutrition_configs = result.preparation;
+                    if (result.copied_nutrients) nutrientsData = { ...nutrientsData, [result.target_code]: result.nutrients };
+                    updateSuggestionLists(); renderTable();
+                    document.getElementById('nutri-calc-modal').style.display = 'none'; activeNutriConfig = null;
+                }
+            });
+        }
+
         function renderSelectors() {
             const container = document.getElementById('product-selector');
             if (allEnteralDrugs.length === 0) {
@@ -727,6 +745,7 @@
             
             drugsToCompare.forEach(d => {
                 const safeName = d.drug_name || '';
+                const copyBtn = isAdmin ? `<br><button type="button" class="btn btn-sm btn-outline nutrition-copy-trigger" style="margin-top:5px; font-size:.75rem;" ${bindHTMLAction('click', function() { openNutritionCopy(d.drug_code); })}>📋 คัดลอกไปรหัสอื่น</button>` : '';
                 const prepBtn = isAdmin ? `<br><button class="btn btn-sm btn-outline" style="margin-top:5px; font-size:0.75rem; color:#166534; border-color:#86efac;" ${bindHTMLAction("click", function(event) { openNutriAdmin(d.drug_code) })}>🍼 ตั้งค่าชง</button>` : '';
                 const adminBtn = isAdmin ? `<br><button class="btn btn-sm btn-outline" style="margin-top:5px; font-size:0.75rem;" ${bindHTMLAction("click", function(event) { openAdminModal((d.drug_code), (safeName)) })}>🛠️ แก้ไขสารอาหาร</button>` : '';
                 
@@ -749,7 +768,7 @@
 
                 const basisWarning = Number.isFinite(nutrientBaseKcal(nutrientsData[d.drug_code]))
                     ? '' : '<br><small style="color:#64748b; font-weight:normal;">ฐาน kcal ไม่ถูกต้อง</small>';
-                html += `<th style="vertical-align: top;">${tooltipHtml}${basisWarning}${calcBtn}${prepBtn}${adminBtn}</th>`;
+                html += `<th style="vertical-align: top;">${tooltipHtml}${basisWarning}${calcBtn}${prepBtn}${adminBtn}${copyBtn}</th>`;
             });
             html += `</tr></thead><tbody>`;
 
