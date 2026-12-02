@@ -470,6 +470,7 @@ test('label quantities and 250 kcal basis survive save and reopen without normal
             openAdminModal(code, 'Label product');
             const reopened = {
                 base: document.getElementById('admin-base-kcal').value,
+                notice: document.getElementById('admin-basis-notice').textContent,
                 values: [...document.querySelectorAll('#admin-macros-list .val-input')].map(input => input.value)
             };
             document.getElementById('admin-modal').style.display = 'none';
@@ -490,7 +491,9 @@ test('label quantities and 250 kcal basis survive save and reopen without normal
         assert.ok(result.display100.includes('0.00'));
         assert.ok(result.display100.includes('400.00 mg'));
         assert.ok(result.display100.includes('< 0.004 mg'));
-        assert.ok(result.display100.includes('ข้อมูลต้นฉบับต่อ 250 kcal'));
+        assert.ok(!result.display100.includes('ข้อมูลต้นฉบับต่อ'));
+        assert.ok(!result.display200.includes('ข้อมูลต้นฉบับต่อ'));
+        assert.match(result.reopened.notice, /250 kcal/);
         assert.ok(result.display200.includes('8.00'));
     });
 });

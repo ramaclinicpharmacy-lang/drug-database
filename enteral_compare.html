@@ -747,9 +747,9 @@
                     `;
                 }
 
-                const storedBase = nutrientBaseKcal(nutrientsData[d.drug_code]);
-                const basisText = Number.isFinite(storedBase) ? `ข้อมูลต้นฉบับต่อ ${storedBase} kcal` : 'ฐาน kcal ไม่ถูกต้อง';
-                html += `<th style="vertical-align: top;">${tooltipHtml}<br><small style="color:#64748b; font-weight:normal;">${encodeHTML(basisText)}</small>${calcBtn}${prepBtn}${adminBtn}</th>`;
+                const basisWarning = Number.isFinite(nutrientBaseKcal(nutrientsData[d.drug_code]))
+                    ? '' : '<br><small style="color:#64748b; font-weight:normal;">ฐาน kcal ไม่ถูกต้อง</small>';
+                html += `<th style="vertical-align: top;">${tooltipHtml}${basisWarning}${calcBtn}${prepBtn}${adminBtn}</th>`;
             });
             html += `</tr></thead><tbody>`;
 
