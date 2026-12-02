@@ -696,13 +696,10 @@
                     }));
                 }
                 if (!match && !bracket) match = unique(allEnteralDrugs.filter(drug => normalize(drug.drug_name).includes(normalize(focus))));
-                // Prefill the actual name so the name-only filter can find a code match.
-                document.getElementById('product-name-filter').value = match?.drug_name || bracket?.[1] || focus;
                 if (match) {
                     const checkbox = document.getElementById('sel-' + match.drug_code);
                     if (checkbox) checkbox.checked = true;
                 }
-                filterProductNames();
             }
             renderTable();
         }

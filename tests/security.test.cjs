@@ -2734,12 +2734,12 @@ const prefillFoodRows = [
     {drug_code:'ENSP-S-',drug_name:ensureName,trade_name:'Ensure Plus Advance',strength:'220 ml',dosage_form:'Oral solution',drug_type:'enteral nutrition',statuscode:'online',is_active:true}
 ];
 for (const focus of ['ENSP-S-', ensureName, 'อาหารทางการแพทย์ [Ensure Plus Advance 220 ml] Oral solution']) {
-    test(`enteral prefill filters and selects the product on initial load: ${focus}`, async () => {
+    test(`enteral prefill selects the product without filtering the search list: ${focus}`, async () => {
         await openPage('enteral_compare', async page => {
             await page.waitForFunction(() => allEnteralDrugs.length === 2 && document.querySelectorAll('.product-cb:checked').length === 1);
-            assert.equal(await page.locator('#product-name-filter').inputValue(),ensureName);
+            assert.equal(await page.locator('#product-name-filter').inputValue(),'');
             assert.deepEqual(await page.locator('.product-cb:checked').evaluateAll(nodes=>nodes.map(n=>n.value)),['ENSP-S-']);
-            assert.deepEqual(await page.locator('#product-selector label:not([hidden])').allTextContents(),[ensureName]);
+            assert.deepEqual(await page.locator('#product-selector label:not([hidden])').allTextContents(),prefillFoodRows.map(row=>row.drug_name).sort((a,b)=>a.localeCompare(b)));
             assert.match(await page.locator('#compare-table').innerText(),/Ensure Plus Advance/);
         }, {prefillRows:prefillFoodRows,query:'?code='+encodeURIComponent(focus)});
     });
@@ -2748,9 +2748,10 @@ for (const focus of ['ENSP-S-', ensureName, 'อาหารทางการ�
 test('enteral prefill does not guess when a legacy name is ambiguous or missing', async () => {
     for (const focus of ['Ensure','UNKNOWN']) {
         await openPage('enteral_compare', async page => {
-            await page.waitForFunction(() => allEnteralDrugs.length === 2 && document.getElementById('product-name-filter').value.length > 0);
+            await page.waitForFunction(() => document.querySelectorAll('#product-selector .product-cb').length === 2);
             assert.equal(await page.locator('.product-cb:checked').count(),0);
-            assert.equal(await page.locator('#product-name-filter').inputValue(),focus);
+            assert.equal(await page.locator('#product-name-filter').inputValue(),'');
+            assert.equal(await page.locator('#product-selector label:not([hidden])').count(),2);
         }, {prefillRows:[prefillFoodRows[1],{...prefillFoodRows[1],drug_code:'SECOND',drug_name:'Ensure Gold 220 ml',trade_name:'Ensure Gold'}],query:'?code='+encodeURIComponent(focus)});
     }
 });
