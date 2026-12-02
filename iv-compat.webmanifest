@@ -1,0 +1,26 @@
+{
+  "id": "/rama-iv-compat",
+  "name": "Rama IV Compatibility",
+  "short_name": "Rama IV",
+  "description": "ระบบตรวจสอบความเข้ากันได้ของยาฉีด",
+  "lang": "th",
+  "start_url": "/iv_compat.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#5b46d9",
+  "icons": [
+    {
+      "src": "/icons/rama-clinic-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/rama-clinic-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
