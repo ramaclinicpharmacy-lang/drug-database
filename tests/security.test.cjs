@@ -2770,3 +2770,95 @@ test('main calculator and preparation links send the real code rather than the f
         assert.equal(await page.evaluate(() => window.__openedCompare.length),2);
     });
 });
+
+async function setupIvReportFixture(page) {
+    await page.waitForFunction(() => allDrugNames.length > 0);
+    await page.evaluate(() => {
+        window.__reportRows = {
+            iv_search_logs:[
+                {id:1,created_at:'2026-11-30T17:00:00Z',search_drugs:['Drug A','Drug B','ยาไทย C']},
+                {id:2,created_at:'2026-12-01T08:00:00Z',search_drugs:['Drug B','Drug A']},
+                {id:3,created_at:'2026-12-02T17:00:00Z',search_drugs:['EXCLUDED','Drug A']}
+            ],
+            iv_compatibility:[{id:1,drug_a:'Drug B',drug_b:'Drug A',y_site_result:'C',admixture_result:'U'}]
+        };
+        window.__reportCalls=[];const original=window.__mockClient.from;
+        window.__mockClient.from=table=>{
+            if(!['iv_search_logs','iv_compatibility'].includes(table))return original(table);
+            const state={table},q={
+                select(columns){state.columns=columns;return q;},order(column,options){state.desc=options.ascending===false;return q;},limit(){state.limit=true;return q;},range(){return q;},
+                gte(column,value){state.start=Date.parse(value);return q;},lt(column,value){state.end=Date.parse(value);return q;},lte(column,value){state.ceiling=BigInt(value);return q;},gt(column,value){state.cursor=BigInt(value);return q;},
+                then(yes,no){
+                    window.__reportCalls.push({...state,ceiling:state.ceiling?.toString(),cursor:state.cursor?.toString()});
+                    if(window.__reportHang)return new Promise(resolve=>window.__finishReport=()=>resolve({data:[],error:null})).then(yes,no);
+                    if(window.__reportFailure&&state.cursor)return Promise.resolve({data:null,error:{message:'<img src=x> late page failed'}}).then(yes,no);
+                    let rows=window.__reportRows[table].filter(r=>(state.start==null||Date.parse(r.created_at)>=state.start)&&(state.end==null||Date.parse(r.created_at)<state.end));
+                    rows.sort((a,b)=>(a.id-b.id)*(state.desc?-1:1));
+                    rows=state.limit?rows.slice(0,1):rows.filter(r=>(state.ceiling==null||BigInt(r.id)<=state.ceiling)&&(state.cursor==null||BigInt(r.id)>state.cursor)).slice(0,1);
+                    return Promise.resolve({data:structuredClone(rows),error:null}).then(yes,no);
+                }
+            };return q;
+        };
+        document.getElementById('admin-stats-filter').value='custom';
+        document.getElementById('iv-stats-start-date').value='2026-12-01';
+        document.getElementById('iv-stats-end-date').value='2026-12-02';
+        openAdminModal();
+        document.getElementById('tab-drugs').style.display='none';document.getElementById('tab-stats').style.display='block';
+        return changeIvStatsPeriod();
+    });
+}
+
+test('IV CSV reports download full pair/drug frequencies and selected-drug histories for the chosen Thai date range', async () => {
+    await openPage('iv_compat',async page=>{
+        await setupIvReportFixture(page);
+        assert.match(await page.locator('#admin-stats-container').innerText(),/Drug A/);
+        for(const kind of ['pairs','drugs','history']){
+            const pending=page.waitForEvent('download');await page.locator('#iv-export-'+kind).click();
+            const download=await pending;const bytes=fs.readFileSync(await download.path());const csv=bytes.toString('utf8');
+            assert.deepEqual([...bytes.subarray(0,3)],[239,187,191]);
+            assert.ok(download.suggestedFilename().startsWith('iv-'+kind+'_2026-12-01_to_2026-12-02'));
+            assert.ok(!csv.includes('EXCLUDED'));assert.ok(csv.includes('ยาไทย C'));
+            if(kind==='pairs')assert.ok(csv.includes('"Drug A","Drug B","2","มี","C","U"'));
+            if(kind==='drugs')assert.ok(csv.includes('"Drug A","2"'));
+            if(kind==='history'){assert.ok(csv.includes('"ยา 3"'));assert.ok(csv.includes('2026-12-01 00:00:00'));}
+            await page.waitForFunction(()=>!ivReportExportBusy);
+        }
+        await page.locator('#admin-stats-missing-only').check();
+        const pending=page.waitForEvent('download');await page.locator('#iv-export-pairs').click();
+        const download=await pending,csv=fs.readFileSync(await download.path(),'utf8');
+        assert.ok(download.suggestedFilename().includes('missing-only'));assert.ok(!csv.includes('"Drug A","Drug B"'));
+        assert.equal(await page.evaluate(()=>window.__writes.filter(w=>w.table==='iv_search_logs').length),0);
+        assert.ok((await page.evaluate(()=>window.__reportCalls)).some(call=>call.cursor==='1'));
+        await page.setViewportSize({width:390,height:844});
+        await page.locator('#iv-report-exports').scrollIntoViewIfNeeded();await page.screenshot({path:'/tmp/iv-csv-mobile.png'});
+    });
+});
+
+test('IV CSV errors and invalid dates create no partial file, and repeated clicks stay bounded', async () => {
+    await openPage('iv_compat',async page=>{
+        await setupIvReportFixture(page);let downloads=0;page.on('download',()=>downloads++);
+        await page.evaluate(()=>window.__reportFailure=true);
+        await page.locator('#iv-export-pairs').click();await page.waitForFunction(()=>!ivReportExportBusy);
+        assert.equal(downloads,0);assert.match(await page.locator('#iv-report-status').innerText(),/late page failed/);
+        assert.equal(await page.locator('#iv-report-status img').count(),0);
+        await page.locator('#iv-stats-start-date').fill('2026-12-03');
+        await page.locator('#iv-export-pairs').click();assert.equal(downloads,0);
+        assert.match(await page.locator('#iv-report-status').innerText(),/วันสิ้นสุด/);
+        await page.locator('#iv-stats-start-date').fill('2026-12-01');
+        await page.evaluate(()=>{window.__reportFailure=false;window.__reportHang=true;window.__reportCalls=[];window.__pendingExport=exportIvSearchReport('history');});
+        await page.waitForFunction(()=>typeof window.__finishReport==='function');
+        await page.evaluate(()=>exportIvSearchReport('history'));
+        assert.equal(await page.evaluate(()=>window.__reportCalls.length),1);
+        await page.evaluate(async()=>{window.__reportHang=false;window.__finishReport();await window.__pendingExport;});
+        assert.equal(downloads,0);assert.match(await page.locator('#iv-report-status').innerText(),/ไม่มีข้อมูล/);
+    });
+});
+
+test('IV location/PIN guests cannot export search reports', async () => {
+    await openPage('iv_compat',async page=>{
+        await page.waitForFunction(()=>allDrugNames.length>0);
+        assert.equal(await page.locator('#iv-report-exports').isVisible(),false);
+        const result=await page.evaluate(async()=>{let reads=0;const original=supabaseClient.from;supabaseClient.from=(...args)=>{reads++;return original(...args);};await exportIvSearchReport('pairs');return reads;});
+        assert.equal(result,0);
+    },{ivSignedOut:true,geoMode:'inside'});
+});

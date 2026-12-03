@@ -13,6 +13,7 @@
     <!-- Google tag (gtag.js) -->
     <script src="vendor/purify.min.js"></script>
     <script src="ui-safety.js"></script>
+    <script src="iv-search-reports.js"></script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-NWTG5NXNT5"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
@@ -103,6 +104,7 @@
         .iv-pin-keypad button { min-height:44px; font-size:1.25rem; touch-action:manipulation; }
         .iv-pin-display { text-align:center; letter-spacing:12px; font-size:1.3rem; cursor:pointer; }
         .iv-pin-display[data-active="true"] { outline:2px solid var(--primary); outline-offset:1px; }
+        #iv-report-exports[hidden], #iv-stats-custom-dates[hidden] { display:none !important; }
         .navbar > div { flex-wrap:wrap; max-width:100%; }
         @keyframes fadeInDown { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
     </style>
@@ -369,17 +371,32 @@
                         <input type="checkbox" id="admin-stats-missing-only" onchange="fetchSearchStats()"> ⚠️ ยังไม่มีข้อมูล
                     </label>
 
-                    <select id="admin-stats-filter" class="form-control" style="width:auto; padding:8px;" onchange="fetchSearchStats()">
+                    <select id="admin-stats-filter" class="form-control" style="width:auto; padding:8px;" onchange="changeIvStatsPeriod()">
                         <option value="1" selected>📅 24 ชั่วโมงที่ผ่านมา</option>
                         <option value="7">📅 7 วันย้อนหลัง</option>
                         <option value="30">📅 30 วันย้อนหลัง</option>
                         <option value="90">📅 90 วันย้อนหลัง</option>
                         <option value="365">📅 1 ปีที่ผ่านมา</option>
                         <option value="all">📅 ตลอดกาล (All Time)</option>
+                        <option value="custom">📆 กำหนดวันเริ่ม–สิ้นสุด</option>
                     </select>
                     <!-- สังเกตว่าเพิ่มคำว่า true เข้าไปใน fetchSearchStats(true) เพื่อให้ดึงฐานข้อมูลใหม่เวลาสลับ -->
                     <button class="btn btn-outline" style="border-color:var(--primary); color:var(--primary);" onclick="fetchSearchStats(true)">🔄 รีเฟรช</button>
                 </div>
+            </div>
+            <div id="iv-stats-custom-dates" hidden style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:14px;">
+                <label>ตั้งแต่วันที่ <input id="iv-stats-start-date" type="date" class="form-control" onchange="fetchSearchStats()"></label>
+                <label>ถึงวันที่ <input id="iv-stats-end-date" type="date" class="form-control" onchange="fetchSearchStats()"></label>
+                <small>นับเต็มวันตามเวลาไทย (UTC+7)</small>
+            </div>
+            <div id="iv-report-exports" hidden style="margin-bottom:16px;padding:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="iv-export-pairs" type="button" class="btn btn-outline" onclick="exportIvSearchReport('pairs')">📥 CSV คู่ยาเรียงความถี่</button>
+                    <button id="iv-export-drugs" type="button" class="btn btn-outline" onclick="exportIvSearchReport('drugs')">📥 CSV ความถี่รายยา</button>
+                    <button id="iv-export-history" type="button" class="btn btn-outline" onclick="exportIvSearchReport('history')">📥 CSV รายการที่เลือกแต่ละครั้ง</button>
+                </div>
+                <p style="font-size:.85rem;color:#64748b;margin:10px 0 0;">ใช้ช่วงเวลาของตารางคู่ยาด้านบน และโหลดข้อมูลล่าสุดครบทุกแถว คู่ยาและรายยาเรียงความถี่มากไปน้อย ประวัติแยกหนึ่งแถวต่อครั้งค้นหา<br>ตัวกรอง “ยังไม่มีข้อมูล” ใช้เฉพาะรายงานคู่ยา</p>
+                <p id="iv-report-status" role="status" aria-live="polite" style="white-space:pre-wrap;margin:8px 0 0;"></p>
             </div>
             <div style="max-height: 550px; overflow-y: auto; border: 1px solid #cbd5e1; border-radius: 8px;">
                 <div id="admin-stats-container">
@@ -1175,101 +1192,83 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
     // ==========================================
     let usageChartInstance = null;
     let allLogsCache = null;
+    let ivStatsRequest = 0;
+    let ivReportExportBusy = false;
+
+    function selectedIvStatsPeriod() {
+        return IvSearchReports.period(document.getElementById('admin-stats-filter').value,
+            document.getElementById('iv-stats-start-date').value, document.getElementById('iv-stats-end-date').value);
+    }
+
+    function changeIvStatsPeriod() {
+        const custom = document.getElementById('admin-stats-filter').value === 'custom';
+        document.getElementById('iv-stats-custom-dates').hidden = !custom;
+        if (custom) {
+            const today = Date.now();
+            document.getElementById('iv-stats-start-date').value ||= IvSearchReports.thaiTime(today - 6*86400000).slice(0,10);
+            document.getElementById('iv-stats-end-date').value ||= IvSearchReports.thaiTime(today).slice(0,10);
+        }
+        document.getElementById('iv-report-status').textContent = '';
+        return fetchSearchStats();
+    }
+
+    async function exportIvSearchReport(kind) {
+        if (ivReportExportBusy || !ivCanEditOrder || !['pairs','drugs','history'].includes(kind)) return;
+        const status = document.getElementById('iv-report-status');
+        let range;
+        try { range = selectedIvStatsPeriod(); } catch (error) { status.textContent = error.message; return; }
+        const missingOnly = document.getElementById('admin-stats-missing-only').checked;
+        const accessEpoch = ivAccessEpoch;
+        const controls = [...document.querySelectorAll('#iv-report-exports button, #iv-stats-custom-dates input, #admin-stats-filter, #admin-stats-missing-only')];
+        const disabled = controls.map(control => control.disabled);
+        ivReportExportBusy = true; controls.forEach(control => control.disabled = true);
+        status.textContent = 'กำลังโหลดข้อมูลและสร้าง CSV…';
+        try {
+            const {data,error} = await supabaseClient.auth.getUser();
+            if (error || !data?.user?.id || data.user.is_anonymous) throw new Error('กรุณาเข้าสู่ระบบด้วยบัญชีที่มีสิทธิ์แก้ไขก่อนออกรายงาน');
+            const logs = await IvSearchReports.loadRows(supabaseClient,'iv_search_logs','id,search_drugs,created_at',range);
+            const pairs = kind === 'pairs' ? await IvSearchReports.loadRows(supabaseClient,'iv_compatibility','id,drug_a,drug_b,y_site_result,admixture_result') : [];
+            if (accessEpoch !== ivAccessEpoch || !ivCanEditOrder) throw new Error('สิทธิ์เข้าใช้งานเปลี่ยนไป กรุณาเข้าสู่ระบบและลองใหม่');
+            const summary = IvSearchReports.summarize(logs,pairs,range,kind==='pairs'&&missingOnly);
+            const report = IvSearchReports.report(kind,summary,range);
+            if (!report.count) { status.textContent = 'ไม่มีข้อมูลตามช่วงเวลาและเงื่อนไขที่เลือก'; return; }
+            const url = URL.createObjectURL(new Blob([report.csv],{type:'text/csv;charset=utf-8;'}));
+            const link = document.createElement('a'); link.href = url;
+            link.download = `iv-${kind}_${range.tag}${kind==='pairs'&&missingOnly?'_missing-only':''}.csv`;
+            document.body.appendChild(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+            status.textContent = `✅ ส่งออก ${report.count} แถวแล้ว` + (summary.ignored ? ` (ไม่นับ ${summary.ignored} ครั้งที่ไม่มีรายการยาที่ถูกต้อง)` : '');
+        } catch (error) { status.textContent = 'ออกรายงานไม่สำเร็จ ไม่มีการสร้างไฟล์ข้อมูลบางส่วน\n' + (error.message || 'กรุณาลองใหม่'); }
+        finally { ivReportExportBusy = false; controls.forEach((control,i)=>control.disabled=disabled[i]); }
+    }
+
     async function fetchSearchStats(forceRefresh = false) {
+        const request = ++ivStatsRequest;
         const container = document.getElementById('admin-stats-container');
-        if (!allLogsCache || forceRefresh) {
-            setHTML(container, '<div style="padding:40px; text-align:center; color:gray;">⏳ กำลังประมวลผลข้อมูลสถิติจากเซิร์ฟเวอร์...</div>');
-        }
-
-        // 1. โหลดข้อมูลฐานข้อมูลมาเก็บไว้ (ทำครั้งแรกหรือเมื่อกดปุ่มรีเฟรชเท่านั้น ทำให้กด Filter ได้ลื่นไหล)
-        if (!allAdminPairsCache || forceRefresh) {
-            allAdminPairsCache = await fetchAllWithPagination('iv_compatibility', '*');
-        }
-        if (!allLogsCache || forceRefresh) {
-            allLogsCache = await fetchAllWithPagination('iv_search_logs', 'search_drugs, created_at');
-        }
-
-        const logs = allLogsCache;
-
-        // --- อัปเดตกราฟ ---
-        updateUsageChart();
-
-        // --- ทำข้อมูลตาราง Top 50 ---
-        if (!logs || logs.length === 0) {
-            return setHTML(container, '<div style="padding:20px; text-align:center; color:gray;">ยังไม่มีข้อมูลการค้นหาในระบบ</div>');
-        }
-
-        const filterDays = document.getElementById('admin-stats-filter').value;
-        const isMissingOnly = document.getElementById('admin-stats-missing-only').checked;
-        let filteredLogs = logs;
-
-        if (filterDays !== 'all') {
-            const limitTime = new Date();
-            limitTime.setDate(limitTime.getDate() - parseInt(filterDays));
-            const threshold = limitTime.getTime();
-
-            filteredLogs = logs.filter(log => {
-                if (!log.created_at) return false;
-                return new Date(log.created_at).getTime() >= threshold;
-            });
-        }
-
-        if (filteredLogs.length === 0) {
-            return setHTML(container, '<div style="padding:20px; text-align:center; color:gray;">ไม่มีข้อมูลการค้นหาในช่วงเวลาที่กำหนด</div>');
-        }
-
-        const pairCounts = {};
-        let validSearchesCount = 0;
-
-        filteredLogs.forEach(log => {
-            const drugs = log.search_drugs;
-            if (Array.isArray(drugs) && drugs.length >= 2) {
-                validSearchesCount++;
-                for (let i = 0; i < drugs.length; i++) {
-                    for (let j = i + 1; j < drugs.length; j++) {
-                        const d1 = drugs[i] < drugs[j] ? drugs[i] : drugs[j];
-                        const d2 = drugs[i] < drugs[j] ? drugs[j] : drugs[i];
-                        const pairKey = `${d1}|${d2}`;
-                        
-                        if (!pairCounts[pairKey]) pairCounts[pairKey] = { d1: d1, d2: d2, count: 0 };
-                        pairCounts[pairKey].count++;
-                    }
-                }
+        let range;
+        try { range = selectedIvStatsPeriod(); }
+        catch (error) { setHTML(container,`<div style="padding:20px;color:#b91c1c;">${encodeHTML(error.message)}</div>`); return; }
+        try {
+            if (!allLogsCache || !allAdminPairsCache || forceRefresh) {
+                setHTML(container,'<div style="padding:30px;text-align:center;">⏳ กำลังโหลดสถิติ…</div>');
+                const fullRange = IvSearchReports.period('all');
+                const results = await Promise.all([
+                    IvSearchReports.loadRows(supabaseClient,'iv_search_logs','id,search_drugs,created_at',fullRange),
+                    IvSearchReports.loadRows(supabaseClient,'iv_compatibility','id,drug_a,drug_b,y_site_result,admixture_result')
+                ]);
+                if (request !== ivStatsRequest) return;
+                allLogsCache = results[0]; allAdminPairsCache = results[1];
             }
-        });
-
-        let processedPairs = [];
-        Object.keys(pairCounts).forEach(key => {
-            const pair = pairCounts[key];
-            const foundCompat = allAdminPairsCache.find(c => 
-                (c.drug_a === pair.d1 && c.drug_b === pair.d2) || 
-                (c.drug_a === pair.d2 && c.drug_b === pair.d1)
-            );
-
-            const hasData = !!foundCompat;
-            if (isMissingOnly && hasData) return;
-
-            let statusHtml = '';
-            if (hasData) {
-                const formatRes = (res) => res === 'C' ? '🟢 C' : (res === 'I' ? '🔴 I' : (res === 'U' ? '🟡 U' : '<span style="color:gray;">-</span>'));
-                statusHtml = `<span style="font-size:0.85rem; color:#475569;">Y: ${formatRes(foundCompat.y_site_result)} &nbsp;|&nbsp; A: ${formatRes(foundCompat.admixture_result)}</span>`;
-            } else {
-                statusHtml = `<span style="color:#b91c1c; font-size:0.8rem; font-weight:bold; background:#fee2e2; padding:4px 8px; border-radius:12px;">⚠️ ไม่มีข้อมูล</span>`;
-            }
-
-            processedPairs.push({
-                pairName: `${encodeHTML(pair.d1)} <span style="color:#94a3b8;">&</span> ${encodeHTML(pair.d2)}`,
-                count: pair.count,
-                statusHtml: statusHtml
+            updateUsageChart();
+            const missingOnly = document.getElementById('admin-stats-missing-only').checked;
+            const summary = IvSearchReports.summarize(allLogsCache,allAdminPairsCache,range,missingOnly);
+            const validSearchesCount = summary.pairSearches;
+            const sortedPairs = summary.pairs.slice(0,50).map(pair => {
+                const found = pair.compatibility;
+                const formatRes = value => value==='C'?'🟢 C':value==='I'?'🔴 I':value==='U'?'🟡 U':'-';
+                return {pairName:`${encodeHTML(pair.a)} <span style="color:#94a3b8;">&</span> ${encodeHTML(pair.b)}`,count:pair.count,
+                    statusHtml:found?`<span style="font-size:.85rem;">Y: ${encodeHTML(formatRes(found.y_site_result))} | A: ${encodeHTML(formatRes(found.admixture_result))}</span>`:'<span style="color:#b91c1c;">⚠️ ไม่มีข้อมูล</span>'};
             });
-        });
-
-        const sortedPairs = processedPairs.sort((a, b) => b.count - a.count).slice(0, 50);
-
-        if (sortedPairs.length === 0) {
-            return setHTML(container, '<div style="padding:20px; text-align:center; color:gray;">ไม่มีข้อมูลตามเงื่อนไขที่คุณกรองไว้</div>');
-        }
-
+            if (!sortedPairs.length) { setHTML(container,'<div style="padding:20px;text-align:center;color:gray;">ไม่มีข้อมูลตามช่วงเวลาและเงื่อนไขที่เลือก</div>'); return; }
         let html = `
         <div style="padding: 12px 15px; background: #f0fdf4; color: #166534; border-bottom: 1px solid #cbd5e1; font-size: 0.95rem; position: sticky; top: 0; z-index: 10;">
             📊 จำนวนครั้งที่มีการวิเคราะห์เข้าสาย (2 ชนิดขึ้นไป) รวมทั้งหมด: <b>${encodeHTML(validSearchesCount)}</b> ครั้ง
@@ -1300,6 +1299,9 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         
         html += `</table>`;
         setHTML(container, html);
+        } catch (error) {
+            if (request === ivStatsRequest) setHTML(container,`<div style="padding:20px;color:#b91c1c;">โหลดสถิติไม่สำเร็จ: ${encodeHTML(error.message || 'กรุณาลองใหม่')}</div>`);
+        }
     }
 
     // ฟังก์ชันสำหรับเรนเดอร์กราฟ (เรียกใช้ร่วมกันตอนเปลี่ยนแท็บ/เปลี่ยนวันที่)
@@ -1678,6 +1680,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         ivCanEditOrder = false;
         clearTimeout(ivPinTimer);
         document.getElementById('btn-iv-pin-settings').hidden = true;
+        document.getElementById('iv-report-exports').hidden = true;
         document.getElementById('admin-drug-order-group').hidden = true;
         document.getElementById('main-layout').style.display = 'none';
         document.getElementById('admin-modal').style.display = 'none';
@@ -1693,6 +1696,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
             if (!error && data?.user?.id && !data.user.is_anonymous) {
                 ivCanEditOrder = true;
                 document.getElementById('btn-iv-pin-settings').hidden = false;
+                document.getElementById('iv-report-exports').hidden = false;
                 document.getElementById('admin-drug-order-group').hidden = false;
                 await allowIvAccess(epoch);
                 return;
