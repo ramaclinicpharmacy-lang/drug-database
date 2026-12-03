@@ -17,6 +17,28 @@
         const factor=Number.isFinite(Number(scale))?Math.min(2,Math.max(.25,Number(scale))):1;
         return Math.max(4,24*Math.sqrt(Math.max(0,count)/Math.max(1,max)))*factor;
     }
+    function layoutTargets(nodes,kind,width,height,spacing=1){
+        const factor=Number.isFinite(Number(spacing))?Math.min(2.5,Math.max(.5,Number(spacing))):1;
+        const ordered=[...nodes].sort((a,b)=>b.searches-a.searches||a.id.localeCompare(b.id,'th'));
+        const targets=new Map(),cx=width/2,cy=height/2,n=ordered.length;
+        const columns=Math.max(1,Math.ceil(Math.sqrt(n*width/Math.max(1,height)))),rows=Math.ceil(n/columns);
+        ordered.forEach((node,i)=>{
+            let x=cx,y=cy;
+            if(kind==='grid'){
+                const row=Math.floor(i/columns),items=Math.min(columns,n-row*columns);
+                x+=(i%columns-(items-1)/2)*120*factor;y+=(row-(rows-1)/2)*120*factor;
+            }else if(kind==='circle'&&n>1){
+                const angle=2*Math.PI*i/n-Math.PI/2,r=Math.max(110,n*60/(2*Math.PI))*factor;
+                x+=Math.cos(angle)*r;y+=Math.sin(angle)*r;
+            }else if(kind==='radial'&&i>0){
+                const ring=Math.ceil(i/8),items=Math.min(8,n-1-(ring-1)*8);
+                const angle=2*Math.PI*((i-1)%8)/items-Math.PI/2,r=ring*140*factor;
+                x+=Math.cos(angle)*r;y+=Math.sin(angle)*r;
+            }
+            targets.set(node.id,{x,y});
+        });
+        return targets;
+    }
     function buildGraph(summary,options={}){
         const query=String(options.query||'').trim().toLocaleLowerCase();
         const categories=new Set(options.categories||['C','I','U','N']);
@@ -37,13 +59,35 @@
         function dimensions(){return {width:Math.max(240,$('network').clientWidth),height:$('network').clientHeight||620};}
         function fit(){if(!layer||!graph?.nodes.length)return;const {width,height}=dimensions(),bounds=layer.node().getBBox();const scale=Math.min(1.5,Math.max(.08,.85/Math.max(bounds.width/width,bounds.height/height)));svg.call(zoom.transform,d3.zoomIdentity.translate(width/2,height/2).scale(scale).translate(-bounds.x-bounds.width/2,-bounds.y-bounds.height/2));}
         function radius(node){return nodeRadius(node.searches,graph.maxNodeCount,Number($('node-scale').value)/100);}
+        function spacing(){return Number($('node-spacing').value)/100;}
+        function collisionRadius(node){return radius(node)+12*spacing();}
+        function configureLayout(resetView=false){
+            $('node-spacing-value').textContent=$('node-spacing').value+'%';
+            if(!graph?.nodes.length||!simulation)return;
+            autoFit=resetView;
+            const {width,height}=dimensions(),factor=spacing(),kind=$('layout').value;
+            for(const name of ['link','charge','center','x','y'])simulation.force(name,null);
+            simulation.force('collide',d3.forceCollide(collisionRadius));
+            if(kind==='force'){
+                simulation.force('link',d3.forceLink(graph.links).id(d=>d.id).distance(105*factor))
+                    .force('charge',d3.forceManyBody().strength(-210*factor*factor))
+                    .force('center',d3.forceCenter(width/2,height/2))
+                    .force('x',d3.forceX(width/2).strength(.025)).force('y',d3.forceY(height/2).strength(.025));
+            }else{
+                const targets=layoutTargets(graph.nodes,kind,width,height,factor);
+                simulation.force('x',d3.forceX(d=>targets.get(d.id).x).strength(.8))
+                    .force('y',d3.forceY(d=>targets.get(d.id).y).strength(.8));
+            }
+            simulation.alpha(1).restart();simulation.tick(80);simulation.on('tick')();
+            if(resetView)fit();
+        }
         function resizeNodes(){
             $('node-scale-value').textContent=$('node-scale').value+'%';
             if(!graph?.nodes.length)return;
             autoFit=false;
             svg.selectAll('.node circle').attr('r',radius);
             svg.selectAll('.node text').attr('x',d=>radius(d)+5);
-            simulation?.force('collide',d3.forceCollide(d=>radius(d)+12)).alpha(.25).restart();
+            simulation?.force('collide',d3.forceCollide(collisionRadius)).alpha(.25).restart();
         }
         function render(){
             if(!summary)return;
@@ -65,9 +109,11 @@
             function chooseLink(event,link){event.stopPropagation();selected=null;highlight(null);detail(`${name(link.source)} ↔ ${name(link.target)}`,`${$('mode').selectedOptions[0].textContent} · ${titles[link.type]} (${link.type}) · ค้นหาคู่นี้ ${link.count} ครั้ง`);}
             const keyboard=fn=>(event,d)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();fn(event,d);}};
             nodes.on('click',chooseNode).on('keydown',keyboard(chooseNode));links.on('click',chooseLink).on('keydown',keyboard(chooseLink));svg.on('click',event=>{if(event.target===svg.node()){highlight(null);detail();}});
-            simulation=d3.forceSimulation(graph.nodes).force('link',d3.forceLink(graph.links).id(d=>d.id).distance(105)).force('charge',d3.forceManyBody().strength(-210)).force('center',d3.forceCenter(width/2,height/2)).force('collide',d3.forceCollide(d=>radius(d)+12)).force('x',d3.forceX(width/2).strength(.025)).force('y',d3.forceY(height/2).strength(.025)).on('tick',()=>{links.attr('x1',d=>d.source.x).attr('y1',d=>d.source.y).attr('x2',d=>d.target.x).attr('y2',d=>d.target.y);nodes.attr('transform',d=>`translate(${d.x},${d.y})`);}).on('end',()=>{if(autoFit)fit();});
+            const byId=new Map(graph.nodes.map(node=>[node.id,node]));
+            graph.links.forEach(link=>{link.source=byId.get(link.source);link.target=byId.get(link.target);});
+            simulation=d3.forceSimulation(graph.nodes).on('tick',()=>{links.attr('x1',d=>d.source.x).attr('y1',d=>d.source.y).attr('x2',d=>d.target.x).attr('y2',d=>d.target.y);nodes.attr('transform',d=>`translate(${d.x},${d.y})`);}).on('end',()=>{if(autoFit)fit();});
             nodes.call(d3.drag().on('start',(event,d)=>{autoFit=false;if(!event.active)simulation.alphaTarget(.2).restart();d.fx=d.x;d.fy=d.y;}).on('drag',(event,d)=>{d.fx=event.x;d.fy=event.y;}).on('end',(event,d)=>{if(!event.active)simulation.alphaTarget(0);d.fx=null;d.fy=null;}));
-            simulation.tick(60);simulation.on('tick')();fit();
+            configureLayout(true);
         }
         async function verify(){
             let timer;try {const result=await Promise.race([client.auth.getUser(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('ตรวจสอบสิทธิ์ไม่สำเร็จ กรุณาลองใหม่')),10000);})]);if(result.error)throw result.error;return !!(result.data?.user?.id&&!result.data.user.is_anonymous);} finally{clearTimeout(timer);}
@@ -88,11 +134,11 @@
         $('start').value=params.get('start')||reports.thaiTime(Date.now()-6*86400000).slice(0,10);$('end').value=params.get('end')||reports.thaiTime(Date.now()).slice(0,10);
         function dates(){$('custom-dates').hidden=$('days').value!=='custom';}
         dates();$('days').addEventListener('change',()=>{dates();load();});for(const id of ['start','end'])$(id).addEventListener('change',load);
-        $('period-form').addEventListener('submit',event=>{event.preventDefault();load();});for(const id of ['mode','minimum','limit'])$(id).addEventListener('change',render);$('query').addEventListener('input',render);document.querySelectorAll('[name=category]').forEach(el=>el.addEventListener('change',render));$('labels').addEventListener('change',()=>svg.selectAll('.node text').attr('display',$('labels').checked?null:'none'));$('fit').addEventListener('click',fit);$('node-scale').addEventListener('input',resizeNodes);
+        $('period-form').addEventListener('submit',event=>{event.preventDefault();load();});for(const id of ['mode','minimum','limit'])$(id).addEventListener('change',render);$('query').addEventListener('input',render);document.querySelectorAll('[name=category]').forEach(el=>el.addEventListener('change',render));$('labels').addEventListener('change',()=>svg.selectAll('.node text').attr('display',$('labels').checked?null:'none'));$('fit').addEventListener('click',fit);$('node-scale').addEventListener('input',resizeNodes);$('layout').addEventListener('change',()=>configureLayout(true));$('node-spacing').addEventListener('input',()=>configureLayout(false));$('relayout').addEventListener('click',()=>configureLayout(true));
         $('login').addEventListener('submit',async event=>{event.preventDefault();const button=$('login').querySelector('button');button.disabled=true;try{const {error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});if(error)throw error;await load();}catch(error){status(error.message||'เข้าสู่ระบบไม่สำเร็จ',true);}finally{$('password').value='';button.disabled=false;}});
         client.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){epoch++;clear();$('app').hidden=true;$('login').hidden=false;$('refresh').disabled=false;status('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลเพื่อดูสถิติ');}else if(event==='SIGNED_IN'||event==='USER_UPDATED'){setTimeout(load,0);}});
         let lastWidth=0;new ResizeObserver(()=>{const width=$('network').clientWidth;if(width&&width!==lastWidth){lastWidth=width;if(summary)render();}}).observe($('network'));
         window.addEventListener('pagehide',()=>simulation?.stop());load();
     }
-    return {classify,edgeWidth,nodeRadius,buildGraph,start,colors};
+    return {classify,edgeWidth,nodeRadius,layoutTargets,buildGraph,start,colors};
 });
