@@ -391,6 +391,7 @@
             </div>
             <div id="iv-report-exports" hidden style="margin-bottom:16px;padding:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="iv-network-open" type="button" class="btn btn-outline" onclick="openIvNetworkGraph()">🕸️ Network graph</button>
                     <button id="iv-export-pairs" type="button" class="btn btn-outline" onclick="exportIvSearchReport('pairs')">📥 CSV คู่ยาเรียงความถี่</button>
                     <button id="iv-export-drugs" type="button" class="btn btn-outline" onclick="exportIvSearchReport('drugs')">📥 CSV ความถี่รายยา</button>
                     <button id="iv-export-history" type="button" class="btn btn-outline" onclick="exportIvSearchReport('history')">📥 CSV รายการที่เลือกแต่ละครั้ง</button>
@@ -1198,6 +1199,17 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
     function selectedIvStatsPeriod() {
         return IvSearchReports.period(document.getElementById('admin-stats-filter').value,
             document.getElementById('iv-stats-start-date').value, document.getElementById('iv-stats-end-date').value);
+    }
+
+    function openIvNetworkGraph() {
+        if (!ivCanEditOrder) return;
+        try { selectedIvStatsPeriod(); } catch (error) { document.getElementById('iv-report-status').textContent = error.message; return; }
+        const params = new URLSearchParams({ days: document.getElementById('admin-stats-filter').value });
+        if (params.get('days') === 'custom') {
+            params.set('start', document.getElementById('iv-stats-start-date').value);
+            params.set('end', document.getElementById('iv-stats-end-date').value);
+        }
+        window.open('iv_network.html?' + params, '_blank', 'noopener');
     }
 
     function changeIvStatsPeriod() {
