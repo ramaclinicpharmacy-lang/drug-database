@@ -44,3 +44,16 @@ test('IV network edge width increases with frequency on a stable dataset scale',
  assert.equal(network.edgeWidth(1,1),2.2);
  assert.equal(network.edgeWidth(100,100),6.5);
 });
+
+test('IV network node size follows drug frequency with bounded adjustable scale',()=>{
+ assert.ok(network.nodeRadius(4,16)>network.nodeRadius(1,16));
+ assert.equal(network.nodeRadius(16,16),24);
+ assert.equal(network.nodeRadius(4,16,.5),network.nodeRadius(4,16)/2);
+ assert.equal(network.nodeRadius(4,16,2),network.nodeRadius(4,16)*2);
+ assert.equal(network.nodeRadius(4,16,100),network.nodeRadius(4,16,2));
+ assert.equal(network.nodeRadius(4,16,0),network.nodeRadius(4,16,.25));
+ assert.ok(Number.isFinite(network.nodeRadius(0,0)));
+ const all=network.buildGraph(summary),filtered=network.buildGraph(summary,{query:'D'});
+ assert.equal(all.maxNodeCount,4);assert.equal(filtered.maxNodeCount,all.maxNodeCount);
+ assert.equal(filtered.nodes.find(n=>n.id==='A').searches,4);
+});
