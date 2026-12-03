@@ -29,7 +29,7 @@ for(const base of origins){
     }
    }
    const png=links.find(([,rel,href])=>rel==='icon'&&href.includes('.png'));
-   assert.ok(png?.[2].includes(file==='iv_compat.html'?'rama-clinic-32.png':'rama-db-32.png'),'main/IV favicons must remain distinct');
+   assert.ok(png?.[2].includes(['iv_compat.html','iv_network.html'].includes(file)?'rama-clinic-32.png':'rama-db-32.png'),'main/IV favicons must remain distinct');
   }
  });
 }

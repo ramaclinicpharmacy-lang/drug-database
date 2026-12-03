@@ -66,8 +66,39 @@ async function openPage(file, run, fixtureOptions = {}) {
             window.__fixtures.drugs = fixtureOptions.prefillRows.map(row => ({...sampleDrug,...row}));
             window.__fixtures.enteral_nutrients = fixtureOptions.prefillRows.map(row => ({...sampleNutrients,drug_code:row.drug_code}));
         }
+        if(fixtureOptions.networkGraph) {
+            window.__fixtures.iv_search_logs = [
+                {id:1,created_at:'2026-12-02T00:00:00Z',search_drugs:['Alpha','Beta','Gamma']},
+                {id:2,created_at:'2026-12-02T01:00:00Z',search_drugs:['Beta','Alpha']},
+                {id:3,created_at:'2026-12-02T02:00:00Z',search_drugs:['Alpha','Delta']},
+                {id:4,created_at:'2026-12-02T03:00:00Z',search_drugs:['Alpha',text]},
+            ];
+            window.__fixtures.iv_compatibility = [
+                {id:1,drug_a:'Alpha',drug_b:'Beta',y_site_result:'C',admixture_result:'I'},
+                {id:2,drug_a:'Alpha',drug_b:'Gamma',y_site_result:'I',admixture_result:'U'},
+                {id:3,drug_a:'Alpha',drug_b:'Delta',y_site_result:'U',admixture_result:'N'}
+            ];
+        }
+        window.__reads=[];
         window.__writes = [];
         function query(table) {
+            if(fixtureOptions.networkGraph && ['iv_search_logs','iv_compatibility'].includes(table)) {
+                const filters=[];let ascending=true,limit=500;
+                const q={select:()=>q,order:(_column,options)=>{ascending=options.ascending;return q;},limit:n=>{limit=n;return q;},range:()=>q};
+                for(const op of ['gte','gt','lte','lt']) q[op]=(column,value)=>{filters.push([op,column,value]);return q;};
+                q.then=(yes,no)=>{
+                    window.__reads.push(table);
+                    let rows=structuredClone(window.__fixtures[table]);
+                    for(const [op,column,value] of filters) rows=rows.filter(row=>{
+                        const a=column==='id'?Number(row[column]):Date.parse(row[column]),b=column==='id'?Number(value):Date.parse(value);
+                        return op==='gte'?a>=b:op==='gt'?a>b:op==='lte'?a<=b:a<b;
+                    });
+                    rows.sort((a,b)=>ascending?a.id-b.id:b.id-a.id);
+                    const result={data:rows.slice(0,limit),error:window.__graphError?{message:'Synthetic query error'}:null};
+                    return (window.__deferGraph?new Promise(resolve=>(window.__pendingGraph||=[]).push(()=>resolve(result))):Promise.resolve(result)).then(yes,no);
+                };
+                return q;
+            }
             const q = { operation: 'select', first: 0, singleRow: false };
             for (const name of ['eq', 'neq', 'in', 'order', 'limit', 'match', 'gte', 'lte', 'or']) q[name] = () => q;
             q.select = columns => { q.columns = columns; return q; };
@@ -2369,7 +2400,9 @@ test('IV guest PIN entry handles errors, grants read access, restores on refresh
         assert.equal(await page.locator('#btn-iv-pin-settings').isVisible(),false);
         assert.equal(await page.evaluate(()=>ivCanEditOrder),false);
         const storage=await page.evaluate(()=>localStorage.getItem(IV_PIN_STORAGE));
-        assert.ok(storage.includes('synthetic-session-token')); assert.ok(!storage.includes('8765'));
+        const grant=JSON.parse(storage);
+        assert.deepEqual(Object.keys(grant).sort(),['expires_at','token']);
+        assert.equal(grant.token,'synthetic-session-token'); assert.ok(Number.isSafeInteger(grant.expires_at));
         await page.reload(); await page.waitForFunction(()=>allDrugNames.length>0);
         assert.equal(await page.evaluate(()=>window.__geoCalls),0);
         assert.equal(await page.evaluate(()=>window.__pinRequests[0].payload.action),'check');
@@ -2861,4 +2894,83 @@ test('IV location/PIN guests cannot export search reports', async () => {
         const result=await page.evaluate(async()=>{let reads=0;const original=supabaseClient.from;supabaseClient.from=(...args)=>{reads++;return original(...args);};await exportIvSearchReport('pairs');return reads;});
         assert.equal(result,0);
     },{ivSignedOut:true,geoMode:'inside'});
+});
+
+
+test('IV network page renders frequencies, C/I/U/N, selected mode, filters and safe details',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>document.querySelectorAll('.link').length===5);
+    assert.equal(await page.locator('.node').count(),5);
+    assert.equal(await page.locator('#total-searches').innerText(),'4');
+    const links=await page.locator('.link').evaluateAll(nodes=>nodes.map(n=>({color:n.getAttribute('stroke'),width:Number(n.getAttribute('stroke-width')),label:n.getAttribute('aria-label')})));
+    assert.deepEqual(new Set(links.map(l=>l.color)),new Set(['#14875b','#d83d50','#b47d08','#8993a5']));
+    assert.ok(links.find(l=>l.label.includes('2 ครั้ง')).width>links.find(l=>l.label.includes('1 ครั้ง')).width);
+    await page.locator('.link').filter({has:page.locator('title',{hasText:'Alpha ↔ Beta'})}).press('Enter');
+    assert.match(await page.locator('#detail-text').innerText(),/Compatible.*2 ครั้ง/);
+    await page.selectOption('#mode','admixture_result');
+    assert.equal(await page.locator('.link').first().getAttribute('stroke'),'#d83d50');
+    await page.locator('#query').fill('Delta');assert.equal(await page.locator('.link').count(),1);
+    await page.locator('#query').fill('');
+    await page.locator('#minimum').fill('2');await page.locator('#minimum').dispatchEvent('change');assert.equal(await page.locator('.link').count(),1);
+    await page.locator('#minimum').fill('1');await page.locator('#minimum').dispatchEvent('change');
+    await page.locator('[name=category][value=N]').uncheck();assert.equal(await page.locator('.link').count(),2);
+    await page.locator('[name=category][value=N]').check();
+    await page.locator('#query').fill("O'Brien");
+    await page.locator('.node').filter({has:page.locator('title',{hasText:"O'Brien"})}).press('Enter');
+    assert.ok((await page.locator('#detail-title').innerText()).includes('<img'));
+    await page.locator('#query').fill('');await page.locator('#labels').uncheck();
+    assert.equal(await page.locator('.node text').first().getAttribute('display'),'none');
+    await page.locator('#labels').check();await page.locator('#fit').click();
+    await page.screenshot({path:'/tmp/iv-network-desktop.png',fullPage:true});
+    await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/tmp/iv-network-mobile.png',fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal((await page.evaluate(()=>window.__writes)).length,0);
+ },{networkGraph:true,query:'?days=custom&start=2026-12-02&end=2026-12-02'});
+});
+for(const options of [{ivSignedOut:true},{ivAnonymous:true},{ivAuthError:true}])test('IV network blocks data reads without verified account '+JSON.stringify(options),async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>!document.querySelector('#status').textContent.includes('กำลัง'));
+    assert.equal(await page.locator('#app').isVisible(),false);
+    assert.deepEqual(await page.evaluate(()=>window.__reads),[]);
+ },{networkGraph:true,...options});
+});
+test('IV network login, auth loss and query failure clear graph data',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.locator('#email').fill('test@example.test');await page.locator('#password').fill('testpassword');await page.locator('#login button').click();
+    await page.waitForFunction(()=>document.querySelectorAll('.link').length===5);
+    assert.equal(await page.locator('#password').inputValue(),'');
+    await page.evaluate(()=>window.__graphError=true);await page.locator('#refresh').click();
+    await page.waitForFunction(()=>document.querySelector('#status').textContent==='Synthetic query error');
+    assert.equal(await page.locator('.link').count(),0);assert.equal(await page.locator('#total-searches').innerText(),'0');
+    await page.evaluate(()=>{window.__graphError=false;});await page.locator('#refresh').click();await page.waitForFunction(()=>document.querySelectorAll('.link').length===5);
+    await page.evaluate(()=>window.__mockClient.auth.signOut());
+    assert.equal(await page.locator('#app').isVisible(),false);assert.equal(await page.locator('.node').count(),0);
+ },{networkGraph:true,ivSignedOut:true,query:'?days=all'});
+});
+test('IV network uses inclusive Thai dates and displays empty periods',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>document.querySelectorAll('.link').length===5);
+    await page.locator('#start').fill('2026-12-01');await page.locator('#end').fill('2026-12-01');
+    await page.locator('#refresh').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='โหลดข้อมูลแล้ว');
+    assert.equal(await page.locator('.link').count(),0);assert.equal(await page.locator('#empty').isVisible(),true);
+ },{networkGraph:true,query:'?days=custom&start=2026-12-02&end=2026-12-02'});
+});
+test('IV network entry preserves selected period from search reports',async()=>{
+ await openPage('iv_compat',async page=>{
+    await page.waitForFunction(()=>typeof ivCanEditOrder!=='undefined' && ivCanEditOrder);
+    const result=await page.evaluate(()=>{window.__opened=null;window.open=(...args)=>window.__opened=args;document.getElementById('admin-stats-filter').value='custom';document.getElementById('iv-stats-start-date').value='2026-12-01';document.getElementById('iv-stats-end-date').value='2026-12-02';openIvNetworkGraph();return window.__opened;});
+    assert.equal(result[0],'iv_network.html?days=custom&start=2026-12-01&end=2026-12-02');assert.equal(result[2],'noopener');
+ });
+});
+
+test('IV network discards delayed data after sign out',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>document.querySelectorAll('.link').length===5);
+    await page.evaluate(()=>window.__deferGraph=true);await page.locator('#refresh').click();
+    await page.waitForFunction(()=>window.__pendingGraph?.length===2);
+    await page.evaluate(()=>{window.__mockClient.auth.signOut();window.__pendingGraph.splice(0).forEach(resolve=>resolve());});
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#app').isVisible(),false);assert.equal(await page.locator('.link').count(),0);
+    assert.equal(await page.locator('#login').isVisible(),true);
+ },{networkGraph:true,query:'?days=all'});
 });
