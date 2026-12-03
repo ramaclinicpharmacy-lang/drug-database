@@ -889,7 +889,8 @@
         // ----------------------------------------------------------------
         function updateSuggestionLists() {
             const keys = new Set([...nutrientCatalog().keys(), ...Object.keys(rankData), ...Object.keys(nutrientGroups)]);
-            const options = [...keys].sort((a, b) => a.localeCompare(b)).map(key => `<option value="${encodeHTML(key)}"></option>`).join('');
+            // Keep the FOS entry with its unit; omit the legacy unitless suggestion.
+            const options = [...keys].filter(key => key !== 'Fructo-Oligosaccharides (FOS)').sort((a, b) => a.localeCompare(b)).map(key => `<option value="${encodeHTML(key)}"></option>`).join('');
             nutrientCategories.forEach(cat => setHTML(document.getElementById('dl-' + cat.key), options));
         }
 
