@@ -57,3 +57,20 @@ test('IV network node size follows drug frequency with bounded adjustable scale'
  assert.equal(all.maxNodeCount,4);assert.equal(filtered.maxNodeCount,all.maxNodeCount);
  assert.equal(filtered.nodes.find(n=>n.id==='A').searches,4);
 });
+test('IV network layout targets are deterministic, spaced, and frequency ordered without mutations',()=>{
+ const nodes=[{id:'C',searches:1},{id:'A',searches:10},{id:'B',searches:4},{id:'D',searches:1}],before=JSON.stringify(nodes);
+ for(const kind of ['circle','grid','radial']){
+  const normal=network.layoutTargets(nodes,kind,800,600),wide=network.layoutTargets(nodes,kind,800,600,2);
+  assert.deepEqual(normal,network.layoutTargets([...nodes].reverse(),kind,800,600));
+  assert.equal(new Set([...normal.values()].map(p=>JSON.stringify(p))).size,nodes.length);
+  for(const [id,p] of normal){assert.ok(Number.isFinite(p.x)&&Number.isFinite(p.y));assert.ok(Math.abs((wide.get(id).x-400)-2*(p.x-400))<1e-8);assert.ok(Math.abs((wide.get(id).y-300)-2*(p.y-300))<1e-8);}
+  assert.deepEqual([...network.layoutTargets([{id:'A',searches:1}],kind,800,600).values()],[{x:400,y:300}]);
+  assert.equal(network.layoutTargets([],kind,800,600).size,0);
+ }
+ assert.deepEqual(network.layoutTargets(nodes,'radial',800,600).get('A'),{x:400,y:300});
+ const many=Array.from({length:20},(_,i)=>({id:'N'+i,searches:20-i}));
+ const rings=network.layoutTargets(many,'radial',800,600);
+ const distance=id=>Math.hypot(rings.get(id).x-400,rings.get(id).y-300);
+ assert.ok(distance('N1')<distance('N9'));assert.ok(distance('N9')<distance('N17'));
+ assert.equal(JSON.stringify(nodes),before);
+});

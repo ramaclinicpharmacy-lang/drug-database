@@ -2992,3 +2992,37 @@ test('IV network node scale resizes live, preserves counts and zoom, and persist
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  },{networkGraph:true,query:'?days=all'});
 });
+test('IV network switches between four layouts and adjusts spacing without changing statistics',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>document.querySelectorAll('.node').length===5);
+    const positions=()=>page.locator('.node').evaluateAll(nodes=>nodes.map(n=>({id:n.__data__.id,x:n.__data__.x,y:n.__data__.y})));
+    const reads=await page.evaluate(()=>window.__reads.length);
+    assert.equal(await page.locator('#layout option').count(),4);
+    for(const kind of ['circle','grid','radial','force']){
+        await page.selectOption('#layout',kind);
+        const points=await positions();assert.ok(points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)));
+        assert.equal(await page.locator('.link').count(),5);assert.equal(await page.locator('#total-searches').innerText(),'4');
+        await page.locator('.link').first().press('Enter');assert.match(await page.locator('#detail-text').innerText(),/2 ครั้ง/);
+        if(kind==='radial'){
+            const alpha=points.find(p=>p.id==='Alpha');
+            const center=await page.locator('#network').evaluate(el=>({x:el.clientWidth/2,y:el.clientHeight/2}));
+            assert.ok(Math.abs(alpha.x-center.x)<30);assert.ok(Math.abs(alpha.y-center.y)<30);
+        }
+    }
+    await page.selectOption('#layout','grid');
+    await page.evaluate(()=>{document.querySelector('#node-spacing').value='50';document.querySelector('#node-spacing').dispatchEvent(new Event('input'));});
+    const compact=await positions();const zoom=await page.evaluate(()=>document.querySelector('#network').__zoom.k);
+    await page.evaluate(()=>{document.querySelector('#node-spacing').value='200';document.querySelector('#node-spacing').dispatchEvent(new Event('input'));});
+    const expanded=await positions();const span=points=>Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x));
+    assert.ok(span(expanded)>span(compact)*1.5);
+    assert.equal(await page.locator('#node-spacing-value').innerText(),'200%');
+    assert.equal(await page.evaluate(()=>document.querySelector('#network').__zoom.k),zoom);
+    await page.locator('#node-spacing').focus();await page.locator('#node-spacing').press('ArrowRight');assert.equal(await page.locator('#node-spacing-value').innerText(),'210%');
+    await page.locator('#query').fill('Delta');assert.equal(await page.locator('#layout').inputValue(),'grid');assert.equal(await page.locator('#node-spacing').inputValue(),'210');
+    await page.locator('#query').fill('');await page.locator('#relayout').click();
+    assert.equal(await page.evaluate(()=>window.__reads.length),reads);
+    await page.screenshot({path:'/tmp/iv-layout-desktop.png',fullPage:true});
+    await page.setViewportSize({width:390,height:844});await page.selectOption('#layout','radial');await page.locator('#fit').click();
+    await page.screenshot({path:'/tmp/iv-layout-mobile.png',fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ },{networkGraph:true,query:'?days=all'});
+});
