@@ -2974,3 +2974,21 @@ test('IV network discards delayed data after sign out',async()=>{
     assert.equal(await page.locator('#login').isVisible(),true);
  },{networkGraph:true,query:'?days=all'});
 });
+
+test('IV network node scale resizes live, preserves counts and zoom, and persists across filters',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>document.querySelectorAll('.node').length===5);
+    const sizes=()=>page.locator('.node').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>[n.__data__.id,{r:Number(n.querySelector('circle').getAttribute('r')),x:Number(n.querySelector('text').getAttribute('x'))}])));
+    const before=await sizes();assert.ok(before.Alpha.r>before.Beta.r);assert.ok(before.Beta.r>before.Delta.r);
+    await page.evaluate(()=>{document.querySelector('#network').__zoom.k=1.25;document.querySelector('#node-scale').value='50';document.querySelector('#node-scale').dispatchEvent(new Event('input'));});
+    const half=await sizes();assert.equal(half.Alpha.r,before.Alpha.r/2);assert.equal(half.Delta.r,before.Delta.r/2);
+    assert.equal(half.Alpha.x,half.Alpha.r+5);assert.equal(await page.locator('#node-scale-value').innerText(),'50%');
+    assert.equal(await page.evaluate(()=>document.querySelector('#network').__zoom.k),1.25);
+    assert.equal(await page.locator('#total-searches').innerText(),'4');assert.equal(await page.locator('.link').count(),5);
+    await page.locator('#query').fill('Delta');const filtered=await sizes();assert.equal(filtered.Delta.r,half.Delta.r);assert.equal(filtered.Alpha.r,half.Alpha.r);
+    await page.locator('#query').fill('');await page.selectOption('#mode','admixture_result');assert.equal((await sizes()).Alpha.r,half.Alpha.r);
+    await page.locator('#node-scale').focus();await page.locator('#node-scale').press('ArrowRight');assert.equal(await page.locator('#node-scale-value').innerText(),'55%');
+    await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/tmp/iv-network-node-scale-mobile.png',fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ },{networkGraph:true,query:'?days=all'});
+});

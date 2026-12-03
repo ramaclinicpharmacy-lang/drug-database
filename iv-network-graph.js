@@ -12,6 +12,11 @@
     const modeKey=mode=>mode==='admixture_result'?mode:'y_site_result';
     function classify(pair,mode){const value=String(pair.compatibility?.[modeKey(mode)]||'').trim().toUpperCase();return ['C','I','U'].includes(value)?value:'N';}
     function edgeWidth(count,max){return max<=1?2.2:1.5+5*Math.sqrt(Math.max(0,count-1)/(max-1));}
+    // Keep a visible minimum; square-root radii make circle area follow search frequency.
+    function nodeRadius(count,max,scale=1){
+        const factor=Number.isFinite(Number(scale))?Math.min(2,Math.max(.25,Number(scale))):1;
+        return Math.max(4,24*Math.sqrt(Math.max(0,count)/Math.max(1,max)))*factor;
+    }
     function buildGraph(summary,options={}){
         const query=String(options.query||'').trim().toLocaleLowerCase();
         const categories=new Set(options.categories||['C','I','U','N']);
@@ -20,17 +25,26 @@
         const limit=options.limit==='all'?eligible.length:Math.max(1,Number(options.limit)||200);
         const links=eligible.slice(0,limit).map(p=>({source:p.a,target:p.b,count:p.count,type:classify(p,options.mode)}));
         const counts=new Map(summary.drugs.map(p=>[p.name,p.count])),names=new Set(links.flatMap(p=>[p.source,p.target]));
-        return {nodes:[...names].map(name=>({id:name,searches:counts.get(name)||0})),links,totalPairs:summary.pairs.length,matchingPairs:eligible.length,maxCount:summary.pairs.reduce((max,p)=>Math.max(max,p.count),1)};
+        return {nodes:[...names].map(name=>({id:name,searches:counts.get(name)||0})),links,totalPairs:summary.pairs.length,matchingPairs:eligible.length,maxCount:summary.pairs.reduce((max,p)=>Math.max(max,p.count),1),maxNodeCount:summary.drugs.reduce((max,p)=>Math.max(max,p.count),1)};
     }
     function start(client){
         const $=id=>document.getElementById(id),d3=window.d3,reports=window.IvSearchReports;
-        let epoch=0,summary=null,graph=null,simulation=null,zoom=null,layer=null,selected=null,loadedRange=null;
+        let epoch=0,summary=null,graph=null,simulation=null,zoom=null,layer=null,selected=null,loadedRange=null,autoFit=true;
         const svg=d3.select('#network');
         function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error);}
         function clear(){simulation?.stop();svg.selectAll('*').remove();summary=null;graph=null;loadedRange=null;detail();for(const id of ['total-searches','node-count','edge-count'])$(id).textContent='0';$('period-text').textContent='';$('empty').hidden=true;}
         function detail(title='รายละเอียด',text='เลือกจุดยา หรือเส้นเชื่อมเพื่อดูรายละเอียด',items=[]){$('detail-title').textContent=title;$('detail-text').textContent=text;$('detail-list').replaceChildren(...items.map(text=>{const li=document.createElement('li');li.textContent=text;return li;}));}
         function dimensions(){return {width:Math.max(240,$('network').clientWidth),height:$('network').clientHeight||620};}
         function fit(){if(!layer||!graph?.nodes.length)return;const {width,height}=dimensions(),bounds=layer.node().getBBox();const scale=Math.min(1.5,Math.max(.08,.85/Math.max(bounds.width/width,bounds.height/height)));svg.call(zoom.transform,d3.zoomIdentity.translate(width/2,height/2).scale(scale).translate(-bounds.x-bounds.width/2,-bounds.y-bounds.height/2));}
+        function radius(node){return nodeRadius(node.searches,graph.maxNodeCount,Number($('node-scale').value)/100);}
+        function resizeNodes(){
+            $('node-scale-value').textContent=$('node-scale').value+'%';
+            if(!graph?.nodes.length)return;
+            autoFit=false;
+            svg.selectAll('.node circle').attr('r',radius);
+            svg.selectAll('.node text').attr('x',d=>radius(d)+5);
+            simulation?.force('collide',d3.forceCollide(d=>radius(d)+12)).alpha(.25).restart();
+        }
         function render(){
             if(!summary)return;
             simulation?.stop();svg.selectAll('*').remove();selected=null;detail();
@@ -38,20 +52,20 @@
             $('node-count').textContent=graph.nodes.length.toLocaleString('th-TH');$('edge-count').textContent=graph.links.length.toLocaleString('th-TH');$('empty').hidden=graph.links.length>0;
             $('total-searches').textContent=summary.history.length.toLocaleString('th-TH');
             $('period-text').textContent=`${loadedRange.start===null?'ตั้งแต่เริ่มเก็บข้อมูล':reports.thaiTime(loadedRange.start)} ถึง ${reports.thaiTime(loadedRange.end)} (ไม่รวมเวลาสิ้นสุด) · แสดง ${graph.links.length} จาก ${graph.matchingPairs} คู่ที่ผ่านตัวกรอง / ทั้งหมด ${graph.totalPairs} คู่ · คู่ที่มีความถี่สูงสุดแสดงก่อน`;
-            let autoFit=true;const {width,height}=dimensions();svg.attr('viewBox',`0 0 ${width} ${height}`);
+            autoFit=true;const {width,height}=dimensions();svg.attr('viewBox',`0 0 ${width} ${height}`);
             layer=svg.append('g');zoom=d3.zoom().scaleExtent([.08,8]).on('zoom',event=>{if(event.sourceEvent)autoFit=false;layer.attr('transform',event.transform);});svg.call(zoom).on('dblclick.zoom',null);
             if(!graph.links.length)return;
             const links=layer.append('g').selectAll('line').data(graph.links).join('line').attr('class','link').attr('stroke',d=>colors[d.type]).attr('stroke-width',d=>edgeWidth(d.count,graph.maxCount)).attr('stroke-dasharray',d=>d.type==='N'?'6 4':d.type==='U'?'2 3':null).attr('tabindex',0).attr('role','button').attr('aria-label',d=>`${d.source} + ${d.target}: ${titles[d.type]}, ${d.count} ครั้ง`);
             links.append('title').text(d=>`${d.source} ↔ ${d.target}\n${titles[d.type]} · ${d.count} ครั้ง`);
             const nodes=layer.append('g').selectAll('g').data(graph.nodes).join('g').attr('class','node').attr('tabindex',0).attr('role','button').attr('aria-label',d=>`${d.id}, ถูกเลือกค้นหา ${d.searches} ครั้ง`);
-            nodes.append('circle').attr('r',8);nodes.append('text').attr('x',12).attr('y',4).text(d=>d.id.length>32?d.id.slice(0,31)+'…':d.id).attr('display',$('labels').checked?null:'none');nodes.append('title').text(d=>`${d.id}\nถูกเลือกค้นหา ${d.searches} ครั้ง`);
+            nodes.append('circle').attr('r',radius);nodes.append('text').attr('x',d=>radius(d)+5).attr('y',4).text(d=>d.id.length>32?d.id.slice(0,31)+'…':d.id).attr('display',$('labels').checked?null:'none');nodes.append('title').text(d=>`${d.id}\nถูกเลือกค้นหา ${d.searches} ครั้ง`);
             const name=value=>typeof value==='string'?value:value.id;
             function highlight(id){const neighbors=new Set([id]);graph.links.forEach(l=>{if(name(l.source)===id)neighbors.add(name(l.target));if(name(l.target)===id)neighbors.add(name(l.source));});nodes.attr('opacity',d=>!id||neighbors.has(d.id)?1:.16);links.attr('stroke-opacity',d=>!id||name(d.source)===id||name(d.target)===id ? .9 : .08);}
             function chooseNode(event,node){event.stopPropagation();selected=node.id;highlight(selected);const connected=graph.links.filter(l=>name(l.source)===selected||name(l.target)===selected);detail(node.id,`ถูกเลือกค้นหา ${node.searches} ครั้งในช่วงเวลา · เชื่อมโยง ${connected.length} คู่ในกราฟนี้`,connected.slice(0,15).map(l=>`${name(l.source)===selected?name(l.target):name(l.source)} · ${l.count} ครั้ง · ${titles[l.type]}`));}
             function chooseLink(event,link){event.stopPropagation();selected=null;highlight(null);detail(`${name(link.source)} ↔ ${name(link.target)}`,`${$('mode').selectedOptions[0].textContent} · ${titles[link.type]} (${link.type}) · ค้นหาคู่นี้ ${link.count} ครั้ง`);}
             const keyboard=fn=>(event,d)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();fn(event,d);}};
             nodes.on('click',chooseNode).on('keydown',keyboard(chooseNode));links.on('click',chooseLink).on('keydown',keyboard(chooseLink));svg.on('click',event=>{if(event.target===svg.node()){highlight(null);detail();}});
-            simulation=d3.forceSimulation(graph.nodes).force('link',d3.forceLink(graph.links).id(d=>d.id).distance(105)).force('charge',d3.forceManyBody().strength(-210)).force('center',d3.forceCenter(width/2,height/2)).force('collide',d3.forceCollide(26)).force('x',d3.forceX(width/2).strength(.025)).force('y',d3.forceY(height/2).strength(.025)).on('tick',()=>{links.attr('x1',d=>d.source.x).attr('y1',d=>d.source.y).attr('x2',d=>d.target.x).attr('y2',d=>d.target.y);nodes.attr('transform',d=>`translate(${d.x},${d.y})`);}).on('end',()=>{if(autoFit)fit();});
+            simulation=d3.forceSimulation(graph.nodes).force('link',d3.forceLink(graph.links).id(d=>d.id).distance(105)).force('charge',d3.forceManyBody().strength(-210)).force('center',d3.forceCenter(width/2,height/2)).force('collide',d3.forceCollide(d=>radius(d)+12)).force('x',d3.forceX(width/2).strength(.025)).force('y',d3.forceY(height/2).strength(.025)).on('tick',()=>{links.attr('x1',d=>d.source.x).attr('y1',d=>d.source.y).attr('x2',d=>d.target.x).attr('y2',d=>d.target.y);nodes.attr('transform',d=>`translate(${d.x},${d.y})`);}).on('end',()=>{if(autoFit)fit();});
             nodes.call(d3.drag().on('start',(event,d)=>{autoFit=false;if(!event.active)simulation.alphaTarget(.2).restart();d.fx=d.x;d.fy=d.y;}).on('drag',(event,d)=>{d.fx=event.x;d.fy=event.y;}).on('end',(event,d)=>{if(!event.active)simulation.alphaTarget(0);d.fx=null;d.fy=null;}));
             simulation.tick(60);simulation.on('tick')();fit();
         }
@@ -74,11 +88,11 @@
         $('start').value=params.get('start')||reports.thaiTime(Date.now()-6*86400000).slice(0,10);$('end').value=params.get('end')||reports.thaiTime(Date.now()).slice(0,10);
         function dates(){$('custom-dates').hidden=$('days').value!=='custom';}
         dates();$('days').addEventListener('change',()=>{dates();load();});for(const id of ['start','end'])$(id).addEventListener('change',load);
-        $('period-form').addEventListener('submit',event=>{event.preventDefault();load();});for(const id of ['mode','minimum','limit'])$(id).addEventListener('change',render);$('query').addEventListener('input',render);document.querySelectorAll('[name=category]').forEach(el=>el.addEventListener('change',render));$('labels').addEventListener('change',()=>svg.selectAll('.node text').attr('display',$('labels').checked?null:'none'));$('fit').addEventListener('click',fit);
+        $('period-form').addEventListener('submit',event=>{event.preventDefault();load();});for(const id of ['mode','minimum','limit'])$(id).addEventListener('change',render);$('query').addEventListener('input',render);document.querySelectorAll('[name=category]').forEach(el=>el.addEventListener('change',render));$('labels').addEventListener('change',()=>svg.selectAll('.node text').attr('display',$('labels').checked?null:'none'));$('fit').addEventListener('click',fit);$('node-scale').addEventListener('input',resizeNodes);
         $('login').addEventListener('submit',async event=>{event.preventDefault();const button=$('login').querySelector('button');button.disabled=true;try{const {error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});if(error)throw error;await load();}catch(error){status(error.message||'เข้าสู่ระบบไม่สำเร็จ',true);}finally{$('password').value='';button.disabled=false;}});
         client.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){epoch++;clear();$('app').hidden=true;$('login').hidden=false;$('refresh').disabled=false;status('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลเพื่อดูสถิติ');}else if(event==='SIGNED_IN'||event==='USER_UPDATED'){setTimeout(load,0);}});
         let lastWidth=0;new ResizeObserver(()=>{const width=$('network').clientWidth;if(width&&width!==lastWidth){lastWidth=width;if(summary)render();}}).observe($('network'));
         window.addEventListener('pagehide',()=>simulation?.stop());load();
     }
-    return {classify,edgeWidth,buildGraph,start,colors};
+    return {classify,edgeWidth,nodeRadius,buildGraph,start,colors};
 });
