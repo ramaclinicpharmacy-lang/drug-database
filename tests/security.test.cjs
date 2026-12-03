@@ -3026,3 +3026,28 @@ test('IV network switches between four layouts and adjusts spacing without chang
     await page.screenshot({path:'/tmp/iv-layout-mobile.png',fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  },{networkGraph:true,query:'?days=all'});
 });
+
+test('IV network reroll randomizes only force layout and retains spacing, size and statistics',async()=>{
+ await openPage('iv_network',async page=>{
+    await page.waitForFunction(()=>document.querySelectorAll('.node').length===5);
+    const points=()=>page.locator('.node').evaluateAll(nodes=>nodes.map(n=>({id:n.__data__.id,x:n.__data__.x,y:n.__data__.y,r:n.querySelector('circle').getAttribute('r')})));
+    const reads=await page.evaluate(()=>window.__reads.length);
+    await page.evaluate(()=>{document.querySelector('#node-spacing').value='150';document.querySelector('#node-spacing').dispatchEvent(new Event('input'));document.querySelector('#node-scale').value='75';document.querySelector('#node-scale').dispatchEvent(new Event('input'));});
+    assert.equal(await page.locator('#relayout').innerText(),'สุ่มการกระจายใหม่');
+    let before=await points();
+    for(let i=0;i<2;i++){
+        await page.locator('#relayout').click();const after=await points();
+        assert.ok(after.some((n,i)=>Math.hypot(n.x-before[i].x,n.y-before[i].y)>5));
+        assert.deepEqual(after.map(n=>[n.id,n.r]),before.map(n=>[n.id,n.r]));before=after;
+    }
+    for(const kind of ['circle','grid','radial']){
+        await page.selectOption('#layout',kind);assert.equal(await page.locator('#relayout').innerText(),'จัดเรียงใหม่');
+        const arranged=await points();await page.locator('#relayout').click();const repeated=await points();
+        assert.ok(repeated.every((n,i)=>Math.hypot(n.x-arranged[i].x,n.y-arranged[i].y)<1));
+    }
+    assert.equal(await page.locator('#node-spacing').inputValue(),'150');assert.equal(await page.locator('#node-scale').inputValue(),'75');
+    assert.equal(await page.locator('#total-searches').innerText(),'4');assert.equal(await page.locator('.link').count(),5);
+    assert.equal(await page.evaluate(()=>window.__reads.length),reads);
+    await page.selectOption('#layout','force');assert.equal(await page.locator('#relayout').innerText(),'สุ่มการกระจายใหม่');
+ },{networkGraph:true,query:'?days=all'});
+});

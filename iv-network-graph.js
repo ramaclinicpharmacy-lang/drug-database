@@ -61,11 +61,22 @@
         function radius(node){return nodeRadius(node.searches,graph.maxNodeCount,Number($('node-scale').value)/100);}
         function spacing(){return Number($('node-spacing').value)/100;}
         function collisionRadius(node){return radius(node)+12*spacing();}
-        function configureLayout(resetView=false){
+        function configureLayout(resetView=false,randomize=false){
+            const kind=$('layout').value;
+            $('relayout').textContent=kind==='force'?'สุ่มการกระจายใหม่':'จัดเรียงใหม่';
+            $('relayout').title=kind==='force'?'สุ่มตำแหน่งเริ่มต้นแล้วจัดการกระจายอิสระใหม่':'จัดเรียงตามรูปแบบที่เลือก';
             $('node-spacing-value').textContent=$('node-spacing').value+'%';
             if(!graph?.nodes.length||!simulation)return;
             autoFit=resetView;
-            const {width,height}=dimensions(),factor=spacing(),kind=$('layout').value;
+            const {width,height}=dimensions(),factor=spacing();
+            if(randomize&&kind==='force'){
+                const spread=Math.max(100,Math.min(width,height)*.4)*factor;
+                graph.nodes.forEach(node=>{
+                    const angle=Math.random()*2*Math.PI,r=Math.sqrt(Math.random())*spread;
+                    node.x=width/2+Math.cos(angle)*r;node.y=height/2+Math.sin(angle)*r;
+                    node.vx=0;node.vy=0;node.fx=null;node.fy=null;
+                });
+            }
             for(const name of ['link','charge','center','x','y'])simulation.force(name,null);
             simulation.force('collide',d3.forceCollide(collisionRadius));
             if(kind==='force'){
@@ -134,7 +145,7 @@
         $('start').value=params.get('start')||reports.thaiTime(Date.now()-6*86400000).slice(0,10);$('end').value=params.get('end')||reports.thaiTime(Date.now()).slice(0,10);
         function dates(){$('custom-dates').hidden=$('days').value!=='custom';}
         dates();$('days').addEventListener('change',()=>{dates();load();});for(const id of ['start','end'])$(id).addEventListener('change',load);
-        $('period-form').addEventListener('submit',event=>{event.preventDefault();load();});for(const id of ['mode','minimum','limit'])$(id).addEventListener('change',render);$('query').addEventListener('input',render);document.querySelectorAll('[name=category]').forEach(el=>el.addEventListener('change',render));$('labels').addEventListener('change',()=>svg.selectAll('.node text').attr('display',$('labels').checked?null:'none'));$('fit').addEventListener('click',fit);$('node-scale').addEventListener('input',resizeNodes);$('layout').addEventListener('change',()=>configureLayout(true));$('node-spacing').addEventListener('input',()=>configureLayout(false));$('relayout').addEventListener('click',()=>configureLayout(true));
+        $('period-form').addEventListener('submit',event=>{event.preventDefault();load();});for(const id of ['mode','minimum','limit'])$(id).addEventListener('change',render);$('query').addEventListener('input',render);document.querySelectorAll('[name=category]').forEach(el=>el.addEventListener('change',render));$('labels').addEventListener('change',()=>svg.selectAll('.node text').attr('display',$('labels').checked?null:'none'));$('fit').addEventListener('click',fit);$('node-scale').addEventListener('input',resizeNodes);$('layout').addEventListener('change',()=>configureLayout(true));$('node-spacing').addEventListener('input',()=>configureLayout(false));$('relayout').addEventListener('click',()=>configureLayout(true,true));
         $('login').addEventListener('submit',async event=>{event.preventDefault();const button=$('login').querySelector('button');button.disabled=true;try{const {error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});if(error)throw error;await load();}catch(error){status(error.message||'เข้าสู่ระบบไม่สำเร็จ',true);}finally{$('password').value='';button.disabled=false;}});
         client.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){epoch++;clear();$('app').hidden=true;$('login').hidden=false;$('refresh').disabled=false;status('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลเพื่อดูสถิติ');}else if(event==='SIGNED_IN'||event==='USER_UPDATED'){setTimeout(load,0);}});
         let lastWidth=0;new ResizeObserver(()=>{const width=$('network').clientWidth;if(width&&width!==lastWidth){lastWidth=width;if(summary)render();}}).observe($('network'));
