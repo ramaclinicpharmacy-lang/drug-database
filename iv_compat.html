@@ -349,14 +349,19 @@
             <div style="background: white; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; flex-wrap:wrap; gap:10px;">
                     <h3 style="margin:0; color:var(--purple);">📈 กราฟปริมาณการเข้าใช้งาน (ค้นหา)</h3>
-                    <select id="admin-chart-filter" class="form-control" style="width:auto; padding:8px; font-weight:bold; color:var(--purple); border-color:var(--purple);" onchange="updateUsageChart()">
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                    <label for="admin-chart-group">สรุป</label>
+                    <select id="admin-chart-group" class="form-control" style="width:auto;padding:8px;" onchange="updateUsageChart()"><option value="day">รายวัน</option><option value="week">รายสัปดาห์</option><option value="month">รายเดือน</option></select>
+                    <select aria-label="ช่วงเวลาของกราฟ" id="admin-chart-filter" class="form-control" style="width:auto; padding:8px; font-weight:bold; color:var(--purple); border-color:var(--purple);" onchange="updateUsageChart()">
                         <option value="7" selected>📅 7 วันย้อนหลัง</option>
                         <option value="30">📅 30 วันย้อนหลัง</option>
                         <option value="90">📅 90 วันย้อนหลัง</option>
                         <option value="365">📅 1 ปีที่ผ่านมา</option>
                         <option value="all">📅 ตลอดกาล (All Time)</option>
                     </select>
+                    </div>
                 </div>
+                <p id="admin-chart-summary" role="status" style="font-size:.85rem;color:#64748b;line-height:1.6;margin:0 0 12px;"></p>
                 <div style="position: relative; height: 280px; width: 100%;">
                     <canvas id="usageChart"></canvas>
                 </div>
@@ -1321,46 +1326,14 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         if (!allLogsCache) return;
 
         const filterDays = document.getElementById('admin-chart-filter').value;
-        let dateCounts = {};
-        
-        // 1. เตรียมช่องข้อมูลวันที่ล่วงหน้า (เพื่อให้กราฟไม่แหว่งแม้วันนั้นไม่มีการค้นหา)
-        if (filterDays !== 'all') {
-            const startDate = new Date();
-            startDate.setHours(0, 0, 0, 0);
-            startDate.setDate(startDate.getDate() - parseInt(filterDays) + 1);
-
-            for (let d = new Date(startDate); d <= new Date(); d.setDate(d.getDate() + 1)) {
-                const dateStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-                dateCounts[dateStr] = 0;
-            }
-        }
-
-        // 2. นับยอดการใช้งานจาก Log
-        allLogsCache.forEach(log => {
-            if (!log.created_at) return;
-            const d = new Date(log.created_at);
-            const dateStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-            
-            if (filterDays !== 'all') {
-                if (dateCounts[dateStr] !== undefined) {
-                    dateCounts[dateStr]++;
-                }
-            } else {
-                if (!dateCounts[dateStr]) dateCounts[dateStr] = 0;
-                dateCounts[dateStr]++;
-            }
-        });
-
-        // 3. เรียงวันที่ (กรณีเลือก All time) และสร้างข้อมูลใส่กราฟ
-        const sortedDates = Object.keys(dateCounts).sort();
-        
-        // แปลงรูปแบบวันที่ให้ดูสวยงาม (เช่น "17 พ.ค.")
-        const displayLabels = sortedDates.map(dateStr => {
-            const d = new Date(dateStr);
-            return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
-        });
-        
-        const dataValues = sortedDates.map(d => dateCounts[d]);
+        const group = document.getElementById('admin-chart-group').value;
+        const series = IvSearchReports.usageSeries(allLogsCache,filterDays,group);
+        const displayLabels = series.buckets.map(bucket => bucket.label);
+        const dataValues = series.buckets.map(bucket => bucket.count);
+        const unit = {day:'วัน',week:'สัปดาห์',month:'เดือน'}[group];
+        document.getElementById('admin-chart-summary').textContent = `รวม ${series.total.toLocaleString('th-TH')} ครั้ง · ${series.buckets.length} ${unit} · เวลาไทย (UTC+7)` +
+            (group==='week'?' · สัปดาห์จันทร์–อาทิตย์':'') +
+            (group!=='day'?' · ช่วงแรกและช่วงล่าสุดรวมเฉพาะวันที่อยู่ในช่วงย้อนหลังที่เลือก':'');
 
         // 4. สร้างกราฟ Chart.js
         const ctx = document.getElementById('usageChart').getContext('2d');
@@ -1373,7 +1346,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
             data: {
                 labels: displayLabels,
                 datasets: [{
-                    label: ' จำนวนการค้นหา (ครั้ง) ',
+                    label: `จำนวนการค้นหา (ครั้ง/${unit})`,
                     data: dataValues,
                     borderColor: '#8b5cf6',
                     backgroundColor: 'rgba(139, 92, 246, 0.15)', // สีม่วงแบบโปร่งแสง
@@ -1397,6 +1370,13 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
                 plugins: {
                     legend: { display: false },
                     tooltip: {
+                        callbacks: {
+                            title: items => {
+                                const bucket = series.buckets[items[0]?.dataIndex];
+                                return bucket ? bucket.range + (bucket.partial ? ' (เฉพาะช่วงที่เลือก)' : '') : '';
+                            },
+                            label: item => `ค้นหา ${item.parsed.y.toLocaleString('th-TH')} ครั้ง`
+                        },
                         backgroundColor: '#1e293b',
                         titleFont: { family: 'Sarabun' },
                         bodyFont: { family: 'Sarabun' }
