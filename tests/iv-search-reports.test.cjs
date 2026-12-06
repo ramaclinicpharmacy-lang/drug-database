@@ -67,16 +67,16 @@ test('report loader paginates beyond API caps, applies time bounds and fails rat
  await assert.rejects(reports.loadRows(clientFixture(rows,{repeat:true}),'iv_search_logs','*',range),/ลำดับข้อมูล/);
  assert.deepEqual(await reports.loadRows(clientFixture([]),'iv_search_logs','*',range),[]);
 });
-test('IV usage chart groups Thai calendar days, Monday weeks and months with identical totals',()=>{
+test('IV usage chart expands Thai week/month boundaries while daily totals retain the exact lookback',()=>{
  const now=Date.parse('2026-12-06T10:00:00Z');
  const logs=['2026-11-29T16:59:59Z','2026-11-29T17:00:00Z','2026-11-30T16:59:59Z','2026-11-30T17:00:00Z','2026-12-06T09:00:00Z','invalid','2026-12-06T11:00:00Z'].map(created_at=>({created_at}));
  const day=reports.usageSeries(logs,'7','day',now),week=reports.usageSeries(logs,'7','week',now),month=reports.usageSeries(logs,'7','month',now);
  assert.equal(day.buckets.length,7);assert.deepEqual(day.buckets.map(b=>b.count),[2,1,0,0,0,0,1]);
- assert.equal(day.total,4);assert.equal(week.total,4);assert.equal(month.total,4);
+ assert.equal(day.total,4);assert.equal(week.total,4);assert.equal(month.total,5);assert.equal(week.buckets.at(-1).partial,true);
  assert.deepEqual(week.buckets.map(b=>[b.key,b.count]),[['2026-11-30',4]]);
- assert.deepEqual(month.buckets.map(b=>[b.key,b.count,b.partial]),[['2026-11-01',2,true],['2026-12-01',2,true]]);
+ assert.deepEqual(month.buckets.map(b=>[b.key,b.count,b.partial]),[['2026-11-01',3,false],['2026-12-01',2,true]]);
  const all=reports.usageSeries(logs,'all','week',now);assert.deepEqual(all.buckets.map(b=>[b.key,b.count]),[['2026-11-23',1],['2026-11-30',4]]);
- assert.equal(all.buckets[0].partial,true);
+ assert.equal(all.buckets[0].partial,false);
  assert.deepEqual(reports.usageSeries([],'all','month',now),{buckets:[],total:0});
  assert.equal(reports.usageSeries([],'30','day',now).buckets.length,30);
 });
@@ -87,4 +87,15 @@ test('IV usage chart handles leap days, year transitions and zero buckets',()=>{
  const yearly=reports.usageSeries([{created_at:'2025-12-28T17:00:00Z'},{created_at:'2026-01-01T00:00:00Z'}],'all','week',Date.parse('2026-01-12T00:00:00Z'));
  assert.deepEqual(yearly.buckets.map(b=>b.count),[2,0,0]);assert.equal(yearly.buckets[0].key,'2025-12-29');
  assert.throws(()=>reports.usageSeries([],'7','bad'),/รูปแบบ/);
+});
+
+test('IV usage chart includes full first week/month but excludes prior periods and future events',()=>{
+ const now=Date.parse('2026-12-09T05:00:00Z'); // Wednesday, Bangkok
+ const dates=['2026-11-29T16:59:59Z','2026-11-29T17:00:00Z','2026-12-01T16:59:59Z','2026-12-06T17:00:00Z','2026-12-09T06:00:00Z'];
+ const logs=dates.map(created_at=>({created_at}));
+ const daily=reports.usageSeries(logs,'7','day',now),weekly=reports.usageSeries(logs,'7','week',now),monthly=reports.usageSeries(logs,'7','month',now);
+ assert.equal(daily.total,1);
+ assert.deepEqual(weekly.buckets.map(b=>[b.key,b.count,b.partial]),[['2026-11-30',2,false],['2026-12-07',1,true]]);
+ assert.deepEqual(monthly.buckets.map(b=>[b.key,b.count,b.partial]),[['2026-12-01',2,true]]);
+ assert.ok(weekly.buckets[0].range.includes('30'));assert.ok(weekly.buckets[0].range.includes('6'));
 });
