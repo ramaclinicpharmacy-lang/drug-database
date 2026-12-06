@@ -1333,7 +1333,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
         const unit = {day:'วัน',week:'สัปดาห์',month:'เดือน'}[group];
         document.getElementById('admin-chart-summary').textContent = `รวม ${series.total.toLocaleString('th-TH')} ครั้ง · ${series.buckets.length} ${unit} · เวลาไทย (UTC+7)` +
             (group==='week'?' · สัปดาห์จันทร์–อาทิตย์':'') +
-            (group!=='day'?' · ช่วงแรกและช่วงล่าสุดรวมเฉพาะวันที่อยู่ในช่วงย้อนหลังที่เลือก':'');
+            (group!=='day'?' · ขยายช่วงให้เต็มสัปดาห์/เดือนที่คร่อม · ช่วงปัจจุบันนับถึงเวลาล่าสุด':'');
 
         // 4. สร้างกราฟ Chart.js
         const ctx = document.getElementById('usageChart').getContext('2d');
@@ -1373,7 +1373,7 @@ const statusA = item.admixture_result === 'C' ? '🟢 C' : (item.admixture_resul
                         callbacks: {
                             title: items => {
                                 const bucket = series.buckets[items[0]?.dataIndex];
-                                return bucket ? bucket.range + (bucket.partial ? ' (เฉพาะช่วงที่เลือก)' : '') : '';
+                                return bucket ? bucket.range + (bucket.partial ? ' (ช่วงปัจจุบันยังไม่สิ้นสุด)' : '') : '';
                             },
                             label: item => `ค้นหา ${item.parsed.y.toLocaleString('th-TH')} ครั้ง`
                         },

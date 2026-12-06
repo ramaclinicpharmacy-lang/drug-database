@@ -3051,20 +3051,21 @@ test('IV network reroll randomizes only force layout and retains spacing, size a
     await page.selectOption('#layout','force');assert.equal(await page.locator('#relayout').innerText(),'สุ่มการกระจายใหม่');
  },{networkGraph:true,query:'?days=all'});
 });
-test('IV usage chart switches daily, weekly and monthly totals within the selected window',async()=>{
+test('IV usage chart switches daily, weekly and full monthly totals',async()=>{
  await openPage('iv_compat',async page=>{
     await page.waitForFunction(()=>allDrugNames.length>0);
     await page.evaluate(()=>{
         window.Chart=class{constructor(_ctx,config){window.__usageConfig=config;}destroy(){}};
-        const now=Date.now();allLogsCache=[1,1,6,14].map((days,id)=>({id,created_at:new Date(now-days*86400000).toISOString(),search_drugs:['A','B']}));
+        const now=Date.parse('2026-12-06T10:00:00Z');Date.now=()=>now;allLogsCache=[1,1,6,14].map((days,id)=>({id,created_at:new Date(now-days*86400000).toISOString(),search_drugs:['A','B']}));
         document.getElementById('admin-chart-filter').value='7';updateUsageChart();
     });
     const chart=()=>page.evaluate(()=>({labels:window.__usageConfig.data.labels,values:window.__usageConfig.data.datasets[0].data,label:window.__usageConfig.data.datasets[0].label}));
     assert.equal((await chart()).values.reduce((a,b)=>a+b,0),3);assert.equal((await chart()).values.length,7);
     for(const group of ['week','month']){
         await page.evaluate(group=>{document.getElementById('admin-chart-group').value=group;document.getElementById('admin-chart-group').dispatchEvent(new Event('change'));},group);
-        assert.equal((await chart()).values.reduce((a,b)=>a+b,0),3);
-        assert.match(await page.locator('#admin-chart-summary').innerText(),/รวม 3 ครั้ง/);
+        const expected=group==='month'?4:3;
+        assert.equal((await chart()).values.reduce((a,b)=>a+b,0),expected);
+        assert.ok((await page.locator('#admin-chart-summary').innerText()).includes(`รวม ${expected} ครั้ง`));
     }
     await page.evaluate(()=>{document.getElementById('admin-chart-filter').value='30';document.getElementById('admin-chart-filter').dispatchEvent(new Event('change'));});
     assert.equal((await chart()).values.reduce((a,b)=>a+b,0),4);
