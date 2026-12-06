@@ -67,6 +67,32 @@
             })
         };
     }
+    // Calendar buckets in Bangkok time; only the selected window contributes to totals.
+    function usageSeries(logs,days='7',group='day',now=Date.now()){
+        if(!['day','week','month'].includes(group))throw Error('รูปแบบการสรุปไม่ถูกต้อง');
+        if(!['7','30','90','365','all'].includes(String(days)))throw Error('ช่วงเวลาไม่ถูกต้อง');
+        const thaiDay=time=>Math.floor((time+7*3600000)/DAY);
+        const valid=(logs||[]).map(log=>Date.parse(log.created_at)).filter(time=>Number.isFinite(time)&&time<=now);
+        const last=thaiDay(now),first=days==='all'?valid.reduce((min,time)=>Math.min(min,thaiDay(time)),last):last-Number(days)+1;
+        if(days==='all'&&!valid.length)return {buckets:[],total:0};
+        const iso=day=>new Date(day*DAY).toISOString().slice(0,10);
+        const dateLabel=day=>new Date(day*DAY).toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+        const bounds=day=>{
+            const date=new Date(day*DAY);
+            if(group==='week'){const start=day-(date.getUTCDay()+6)%7;return [start,start+7];}
+            if(group==='month')return [Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1)/DAY,Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1)/DAY];
+            return [day,day+1];
+        };
+        const buckets=[],byKey=new Map();
+        for(let day=first;day<=last;){
+            const [start,end]=bounds(day),from=Math.max(first,start),to=Math.min(last+1,end);
+            const label=group==='month'?new Date(start*DAY).toLocaleDateString('th-TH',{month:'short',year:'numeric',timeZone:'UTC'}):group==='week'?dateLabel(start)+' – '+dateLabel(end-1):dateLabel(start);
+            const bucket={key:iso(start),label,range:dateLabel(from)+(to-from>1?' – '+dateLabel(to-1):''),partial:from!==start||to!==end,count:0};
+            buckets.push(bucket);byKey.set(bucket.key,bucket);day=to;
+        }
+        for(const time of valid){const day=thaiDay(time);if(day<first)continue;const bucket=byKey.get(iso(bounds(day)[0]));if(bucket)bucket.count++;}
+        return {buckets,total:buckets.reduce((total,bucket)=>total+bucket.count,0)};
+    }
     function csv(rows){
         const cell=value=>{
             let text=value==null?'':String(value);
@@ -125,5 +151,5 @@
         }
         return rows;
     }
-    return {period,within,drugsFor,summarize,csv,report,thaiTime,loadRows};
+    return {period,within,drugsFor,summarize,csv,report,thaiTime,loadRows,usageSeries};
 });
