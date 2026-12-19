@@ -55,7 +55,24 @@
         const svg=d3.select('#network');
         function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error);}
         function clear(){simulation?.stop();svg.selectAll('*').remove();summary=null;graph=null;loadedRange=null;detail();for(const id of ['total-searches','node-count','edge-count'])$(id).textContent='0';$('period-text').textContent='';$('empty').hidden=true;}
-        function detail(title='รายละเอียด',text='เลือกจุดยา หรือเส้นเชื่อมเพื่อดูรายละเอียด',items=[]){$('detail-title').textContent=title;$('detail-text').textContent=text;$('detail-list').replaceChildren(...items.map(text=>{const li=document.createElement('li');li.textContent=text;return li;}));}
+        function compatibilityLabel(type,showCode=false){
+            const code=Object.prototype.hasOwnProperty.call(colors,type)?type:'N';
+            const span=document.createElement('span');
+            span.className='compat-status';span.dataset.type=code;
+            span.textContent=titles[code]+(showCode?' ('+code+')':'');
+            span.style.color=colors[code];span.style.fontWeight='600';
+            return span;
+        }
+        function detail(title='รายละเอียด',text='เลือกจุดยา หรือเส้นเชื่อมเพื่อดูรายละเอียด',items=[]){
+            $('detail-title').textContent=title;
+            if(typeof text==='string')$('detail-text').textContent=text;
+            else $('detail-text').replaceChildren(document.createTextNode(text.prefix),compatibilityLabel(text.type,true),document.createTextNode(text.suffix));
+            $('detail-list').replaceChildren(...items.map(item=>{
+                const li=document.createElement('li');
+                li.append(document.createTextNode(`${item.name} · ${item.count} ครั้ง · `),compatibilityLabel(item.type));
+                return li;
+            }));
+        }
         function dimensions(){return {width:Math.max(240,$('network').clientWidth),height:$('network').clientHeight||620};}
         function fit(){if(!layer||!graph?.nodes.length)return;const {width,height}=dimensions(),bounds=layer.node().getBBox();const scale=Math.min(1.5,Math.max(.08,.85/Math.max(bounds.width/width,bounds.height/height)));svg.call(zoom.transform,d3.zoomIdentity.translate(width/2,height/2).scale(scale).translate(-bounds.x-bounds.width/2,-bounds.y-bounds.height/2));}
         function radius(node){return nodeRadius(node.searches,graph.maxNodeCount,Number($('node-scale').value)/100);}
@@ -116,8 +133,8 @@
             nodes.append('circle').attr('r',radius);nodes.append('text').attr('x',d=>radius(d)+5).attr('y',4).text(d=>d.id.length>32?d.id.slice(0,31)+'…':d.id).attr('display',$('labels').checked?null:'none');nodes.append('title').text(d=>`${d.id}\nถูกเลือกค้นหา ${d.searches} ครั้ง`);
             const name=value=>typeof value==='string'?value:value.id;
             function highlight(id){const neighbors=new Set([id]);graph.links.forEach(l=>{if(name(l.source)===id)neighbors.add(name(l.target));if(name(l.target)===id)neighbors.add(name(l.source));});nodes.attr('opacity',d=>!id||neighbors.has(d.id)?1:.16);links.attr('stroke-opacity',d=>!id||name(d.source)===id||name(d.target)===id ? .9 : .08);}
-            function chooseNode(event,node){event.stopPropagation();selected=node.id;highlight(selected);const connected=graph.links.filter(l=>name(l.source)===selected||name(l.target)===selected);detail(node.id,`ถูกเลือกค้นหา ${node.searches} ครั้งในช่วงเวลา · เชื่อมโยง ${connected.length} คู่ในกราฟนี้`,connected.slice(0,15).map(l=>`${name(l.source)===selected?name(l.target):name(l.source)} · ${l.count} ครั้ง · ${titles[l.type]}`));}
-            function chooseLink(event,link){event.stopPropagation();selected=null;highlight(null);detail(`${name(link.source)} ↔ ${name(link.target)}`,`${$('mode').selectedOptions[0].textContent} · ${titles[link.type]} (${link.type}) · ค้นหาคู่นี้ ${link.count} ครั้ง`);}
+            function chooseNode(event,node){event.stopPropagation();selected=node.id;highlight(selected);const connected=graph.links.filter(l=>name(l.source)===selected||name(l.target)===selected);detail(node.id,`ถูกเลือกค้นหา ${node.searches} ครั้งในช่วงเวลา · เชื่อมโยง ${connected.length} คู่ในกราฟนี้`,connected.slice(0,15).map(l=>({name:name(l.source)===selected?name(l.target):name(l.source),count:l.count,type:l.type})));}
+            function chooseLink(event,link){event.stopPropagation();selected=null;highlight(null);detail(`${name(link.source)} ↔ ${name(link.target)}`,{prefix:$('mode').selectedOptions[0].textContent+' · ',type:link.type,suffix:` · ค้นหาคู่นี้ ${link.count} ครั้ง`});}
             const keyboard=fn=>(event,d)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();fn(event,d);}};
             nodes.on('click',chooseNode).on('keydown',keyboard(chooseNode));links.on('click',chooseLink).on('keydown',keyboard(chooseLink));svg.on('click',event=>{if(event.target===svg.node()){highlight(null);detail();}});
             const byId=new Map(graph.nodes.map(node=>[node.id,node]));
