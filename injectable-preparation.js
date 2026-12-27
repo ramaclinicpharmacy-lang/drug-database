@@ -36,7 +36,7 @@
                 (text(row.solution)?'<b>สารละลาย:</b> '+escape(row.solution)+'<br>':'')+
                 (volume(row.volume_ml)?'<b>ปริมาตรที่เติม:</b> '+escape(volume(row.volume_ml))+' · ':'')+
                 (volume(row.final_volume_ml)?'<b>ปริมาตรสุดท้าย:</b> '+escape(volume(row.final_volume_ml))+'<br>':'')+
-                '<b>ความคงตัวหลังละลาย:</b> '+escape(stability(row.stability))+'</div>').join('')+'</div>';
+                (text(row.solution)==='สารละลายพร้อมใช้'?'':'<b>ความคงตัวหลังละลาย:</b> '+escape(stability(row.stability)))+'</div>').join('')+'</div>';
     }
     function renderFluids(fluids,showStability){
         const rows=Array.isArray(fluids)?fluids:[];

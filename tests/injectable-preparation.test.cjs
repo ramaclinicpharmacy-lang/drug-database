@@ -18,6 +18,10 @@ test('empty reconstitution panels are hidden while recorded recipes retain immed
  for(const value of [undefined,null,[],[{},null,{solution:' '}]])assert.equal(prep.renderReconstitution({dosage_form:'Powder for injection',reconstitution_options:value}),'');
  const html=prep.renderReconstitution({dosage_form:'Powder for injection',reconstitution_options:[{solution:'SWFI'}]});
  assert.ok(html.includes('ใช้ทันที'));assert.ok(!html.includes('mL'));
+ for(const value of [null,'24 h']){
+  const ready=prep.renderReconstitution({dosage_form:'Solution for injection',reconstitution_options:[{solution:' สารละลายพร้อมใช้ ',final_volume_ml:10,stability:value}]});
+  assert.ok(ready.includes('สารละลายพร้อมใช้'));assert.ok(ready.includes('10 mL'));assert.ok(!ready.includes('ความคงตัวหลังละลาย'));assert.ok(!ready.includes('ใช้ทันที'));assert.ok(!ready.includes('24 h'));
+ }
  assert.ok(prep.renderFluids([{fluid_short_name:'NSS'}],true).includes('ใช้ทันที'));
  assert.ok(prep.renderFluids([],true).includes('ใช้ทันที'));
  assert.ok(!prep.renderFluids([{fluid_short_name:'Water'}],false).includes('ใช้ทันที'));
