@@ -53,7 +53,7 @@
         const save=$('reconstitution-save'),add=$('reconstitution-add');save.disabled=true;add.disabled=true;open();
         if(!$('reconstitution-solution-suggestions')){
             const suggestions=document.createElement('datalist');suggestions.id='reconstitution-solution-suggestions';
-            for(const value of ['SWFI (Sterile Water for Injection)','ตัวทำละลายที่ให้มาพร้อมยา']){
+            for(const value of ['SWFI (Sterile Water for Injection)','ตัวทำละลายที่ให้มาพร้อมยา','สารละลายพร้อมใช้']){
                 const option=document.createElement('option');option.value=value;suggestions.append(option);
             }
             $('reconstitution-modal').append(suggestions);
