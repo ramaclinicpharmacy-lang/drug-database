@@ -28,15 +28,15 @@
     }
     function renderReconstitution(drug){
         if(!isInjectable(drug))return '';
-        const rows=Array.isArray(drug.reconstitution_options)?drug.reconstitution_options.filter(row=>row&&typeof row==='object'):[];
         const volume=value=>typeof value==='number'&&Number.isFinite(value)&&value>0?value+' mL':null;
+        const rows=Array.isArray(drug.reconstitution_options)?drug.reconstitution_options.filter(row=>row&&typeof row==='object'&&(text(row.solution)||text(row.stability)||volume(row.volume_ml)||volume(row.final_volume_ml))):[];
+        if(!rows.length)return '';
         return '<div class="reconstitution-info" style="margin-top:12px;padding:12px;border:1px solid #a5b4fc;border-radius:8px;background:#eef2ff;"><b>🧪 การละลายยา (Reconstitution)</b>'+
-            (rows.length?rows.map(row=>'<div style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;">'+
+            rows.map(row=>'<div style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;">'+
                 (text(row.solution)?'<b>สารละลาย:</b> '+escape(row.solution)+'<br>':'')+
                 (volume(row.volume_ml)?'<b>ปริมาตรที่เติม:</b> '+escape(volume(row.volume_ml))+' · ':'')+
                 (volume(row.final_volume_ml)?'<b>ปริมาตรสุดท้าย:</b> '+escape(volume(row.final_volume_ml))+'<br>':'')+
-                '<b>ความคงตัวหลังละลาย:</b> '+escape(stability(row.stability))+'</div>').join(''):
-                '<div style="margin-top:8px;"><b>ความคงตัวหลังละลาย:</b> '+immediate+'</div>')+'</div>';
+                '<b>ความคงตัวหลังละลาย:</b> '+escape(stability(row.stability))+'</div>').join('')+'</div>';
     }
     function renderFluids(fluids,showStability){
         const rows=Array.isArray(fluids)?fluids:[];

@@ -14,8 +14,9 @@ test('reconstitution options retain distinct volumes and validate before saving'
  for(const value of [-1,0,'bad',Infinity])assert.throws(()=>prep.normalizeOptions([{solution:'SWFI',volume_ml:value}]),/ปริมาตร/);
  assert.throws(()=>prep.normalizeOptions([{solution:' '}]),/สารละลาย/);
 });
-test('both missing stability fields display use immediately without inventing volumes',()=>{
- const html=prep.renderReconstitution({dosage_form:'Powder for injection'});
+test('empty reconstitution panels are hidden while recorded recipes retain immediate stability defaults',()=>{
+ for(const value of [undefined,null,[],[{},null,{solution:' '}]])assert.equal(prep.renderReconstitution({dosage_form:'Powder for injection',reconstitution_options:value}),'');
+ const html=prep.renderReconstitution({dosage_form:'Powder for injection',reconstitution_options:[{solution:'SWFI'}]});
  assert.ok(html.includes('ใช้ทันที'));assert.ok(!html.includes('mL'));
  assert.ok(prep.renderFluids([{fluid_short_name:'NSS'}],true).includes('ใช้ทันที'));
  assert.ok(prep.renderFluids([],true).includes('ใช้ทันที'));
