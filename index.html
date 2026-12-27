@@ -15,6 +15,7 @@
     <script src="ui-safety.js"></script>
     <script src="nutrition-preparation.js"></script>
     <script src="nutrition-copy.js"></script>
+    <script src="injectable-preparation.js"></script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-DN7JTHM116"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
@@ -183,6 +184,7 @@
         
         .hidden { display: none !important; }
         .list-item { display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; padding: 10px 15px; border-radius: 8px; margin-bottom: 8px; }
+        #reconstitution-modal .btn { min-height:40px; white-space:normal; }
         .section-box { background: #fdfdfd; border: 1px solid #edf2f7; padding: 15px; border-radius: 10px; margin-bottom: 15px; }
 
         .autocomplete-wrapper { position: relative; width: 100%; margin-top: 5px; }
@@ -842,6 +844,20 @@
 <div id="drug-save-error" role="alert" hidden style="margin-top:12px; padding:12px; border:2px solid #b91c1c; background:#fef2f2; color:#991b1b; font-weight:bold; white-space:pre-wrap;"></div>
 <label style="font-size:0.9rem; font-weight:bold; margin-top:15px; display:block;">Note</label><textarea id="form-drug-note" placeholder="บันทึกข้อความพิเศษ..."></textarea><button class="btn btn-success" style="width:100%; margin-top:20px; height:45px;" onclick="saveDrug()">บันทึกข้อมูลยา</button><button class="btn btn-outline" style="width:100%; margin-top:10px; height:42px;" onclick="closeModal('drug-modal')">ยกเลิก</button></div></div>
 
+<div id="reconstitution-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="reconstitution-heading">
+    <div class="modal-content" style="max-width:650px;width:calc(100% - 24px);box-sizing:border-box;overflow-wrap:anywhere;">
+        <h3 id="reconstitution-heading">🧪 การละลายยา: <span id="reconstitution-drug-name"></span></h3>
+        <p style="font-size:.9rem;color:#64748b;">เพิ่มสูตรแยกตามสารละลายหรือปริมาตร ระบุข้อมูลตามฉลากหรือเอกสารอ้างอิง<br>ความคงตัวเว้นว่างจะแสดง “ใช้ทันที”</p>
+        <div id="reconstitution-rows"></div>
+        <button id="reconstitution-add" type="button" class="btn btn-outline">+ เพิ่มสูตรการละลาย</button>
+        <p id="reconstitution-status" role="status" style="white-space:pre-wrap;"></p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button id="reconstitution-save" type="button" class="btn btn-success">บันทึกการละลายยา</button>
+            <button type="button" class="btn btn-outline" onclick="closeModal('reconstitution-modal')">ปิด</button>
+        </div>
+    </div>
+</div>
+
 <div id="admin-manager-modal" class="modal">
     <div class="modal-content">
         <h3>วิธีใช้ยา: <span id="target-admin-drug-name"></span></h3>
@@ -856,7 +872,8 @@
                 <input type="text" id="input-conc-unit" placeholder="หน่วย" style="flex:1;">
             </div>
             <label style="margin-top:10px; display:block; font-size:0.85rem; font-weight:bold;">สารน้ำที่ใช้ได้:</label>
-            <div id="fluid-checkbox-group" class="chip-container"></div>
+            <div id="fluid-checkbox-group" class="chip-container" onchange="renderFluidStabilityInputs()"></div>
+            <div id="fluid-stability-fields" style="margin-top:10px;"></div>
             <div id="admin-save-error" role="alert" hidden style="margin-top:12px; padding:12px; border:2px solid #b91c1c; background:#fef2f2; color:#991b1b; font-weight:bold; white-space:pre-wrap;"></div>
             <div style="display:flex; gap:10px; margin-top:20px;">
                 <button class="btn btn-primary" id="btn-save-admin" style="flex:1; height:45px;" onclick="addAdministration()">+ บันทึก</button>
@@ -1654,10 +1671,10 @@
 
         // อัปเดตรายชื่อสารน้ำที่ใช้ได้ตาม Route ที่เลือก
         if (admin.administration_fluids && admin.administration_fluids.length > 0) {
-            setHTML(fluidList, admin.administration_fluids.map(f => `<span class="badge badge-fluid">${encodeHTML(f.fluid_short_name)}</span>`).join(''));
+            setHTML(fluidList, InjectablePreparation.renderFluids(admin.administration_fluids,InjectablePreparation.injectableMethod(admin,{})));
             fluidBox.style.display = 'block';
         } else {
-            setHTML(fluidList, '<span style="font-size:0.8rem; color:gray; font-style:italic;">(ไม่ได้ระบุสารน้ำเฉพาะ)</span>');
+            setHTML(fluidList, '<span style="font-size:0.8rem; color:gray; font-style:italic;">(ไม่ได้ระบุสารน้ำเฉพาะ)</span>'+InjectablePreparation.renderFluids([],InjectablePreparation.injectableMethod(admin,{})));
             fluidBox.style.display = 'block';
         }
 
@@ -2569,7 +2586,7 @@ async function fetchLogs() {
             while (hasMore) { 
                 const { data, error } = await supabaseClient.from('drugs')
                     // 🌟 เพิ่ม generic_gene_lab เข้าไปในบรรทัด select ด้านล่างนี้ครับ
-                    .select(`*, drug_tag_mapping(tag_name), drug_label_mapping(label_code, labels(label_name)), drug_nlem_mapping(nlem_code, condition_note, nlem_categories(description)), drug_contents(amount, unit, generics(generic_name, generic_code, generic_type, special_note, needs_renal_adj, needs_hepatic_adj, generic_pharm_mapping(class_name), generic_gene_lab(test_name, description), generic_links(id, link_title, url))), drug_administrations(id, rank, instructions, min_conc, max_conc, conc_unit, updated_at, updated_by, routes(route_name, route_code), administration_fluids(fluid_short_name)), nutrition_configs(product_type, grams_per_scoop, scoops_per_serving, serving_volume_ml, serving_kcal, protein_per_serving, carb_per_serving, fat_per_serving, preparation_note), med_error_knowledge(*), drug_links(id, link_title, url), drug_nickname(nickname)`)
+                    .select(`*, drug_tag_mapping(tag_name), drug_label_mapping(label_code, labels(label_name)), drug_nlem_mapping(nlem_code, condition_note, nlem_categories(description)), drug_contents(amount, unit, generics(generic_name, generic_code, generic_type, special_note, needs_renal_adj, needs_hepatic_adj, generic_pharm_mapping(class_name), generic_gene_lab(test_name, description), generic_links(id, link_title, url))), drug_administrations(id, rank, instructions, min_conc, max_conc, conc_unit, updated_at, updated_by, routes(route_name, route_code), administration_fluids(fluid_short_name, stability_after_dilution)), nutrition_configs(product_type, grams_per_scoop, scoops_per_serving, serving_volume_ml, serving_kcal, protein_per_serving, carb_per_serving, fat_per_serving, preparation_note), med_error_knowledge(*), drug_links(id, link_title, url), drug_nickname(nickname)`)
                     .eq('is_active', true) 
                     .order('drug_name')
                     .range(from, from + step - 1);
@@ -2768,9 +2785,9 @@ async function fetchLogs() {
                         const aUser = a.updated_by ? a.updated_by.split('@')[0] : 'System';
                         adminEditInfo = `<div style="font-size:0.7rem; color:#94a3b8; margin-top:8px; text-align:right; border-top:1px dashed #e2e8f0; padding-top:4px;">🕒 แก้ไขวิธีใช้ล่าสุด: ${encodeHTML(aDate)} น. โดย ${encodeHTML(aUser)}</div>`;
                     }
-                    return `<div style="background:white; padding:10px; border-radius:8px; margin-top:8px; border:1px solid #edf2f7; font-size:0.9rem;"><span class="badge badge-route">${encodeHTML(a.routes?.route_name) || 'Unknown'}</span> <span style="white-space: pre-line;">${encodeHTML(a.instructions) || '-'}</span> ${formatConc(a.min_conc, a.max_conc, a.conc_unit)} ${a.administration_fluids?.length > 0 ? `<div style="margin-top:5px;"><b>สารน้ำ:</b> ${a.administration_fluids.map(f => `<span class="badge badge-fluid">${encodeHTML(f.fluid_short_name)}</span>`).join('')}</div>` : ''}${adminEditInfo}</div>`;
+                    return `<div style="background:white; padding:10px; border-radius:8px; margin-top:8px; border:1px solid #edf2f7; font-size:0.9rem;"><span class="badge badge-route">${encodeHTML(a.routes?.route_name) || 'Unknown'}</span> <span style="white-space: pre-line;">${encodeHTML(a.instructions) || '-'}</span> ${formatConc(a.min_conc, a.max_conc, a.conc_unit)} ${InjectablePreparation.renderFluids(a.administration_fluids,InjectablePreparation.injectableMethod(a,drug))}${adminEditInfo}</div>`;
                 })
-                .join('') || '<br>ไม่มีข้อมูล';
+                .join('') || ('<br>ไม่มีข้อมูล'+InjectablePreparation.renderFluids([],InjectablePreparation.isInjectable(drug)));
 
             // 🌟 2. ดึงรูปภาพ และสร้างปุ่ม Quick Status
             const img1 = formatDriveImg(drug.image_url_1);
@@ -2850,6 +2867,7 @@ async function fetchLogs() {
                         </div>
                         ${isAdmin ? `<div class="admin-actions" style="padding-left: 28px; margin-top: 5px;">
                             ${adminNutriBtn} ${adminMeBtn} ${adminLinkBtn}
+                            ${InjectablePreparation.isInjectable(drug) ? `<button class="btn btn-outline" style="height:32px;font-size:.75rem;color:#4338ca;border-color:#4338ca;" ${bindHTMLAction("click", function(event) { event.stopPropagation(); openReconstitutionManager(safeCode); })}>🧪 ละลายยา</button>` : ''}
                             <button class="btn btn-outline" style="height:32px; font-size:0.75rem; color:#0284c7; border-color:#0284c7;" ${bindHTMLAction("click", function(event) { event.stopPropagation(); openImageAdmin((safeCode), (safeName)) })}>🖼️ รูปยา</button>
                             <button class="btn btn-outline" style="height:32px; font-size:0.75rem; color:var(--purple); border-color:var(--purple);" ${bindHTMLAction("click", function(event) { event.stopPropagation(); openAliasManager((safeCode), (safeName)) })}>🏷️ ชื่อพ้อง</button>
                             <button class="btn btn-outline" style="height:32px; font-size:0.75rem; color:var(--info); border-color:var(--info);" ${bindHTMLAction("click", function(event) { event.stopPropagation(); openLabelManager((safeCode), (safeName)) })}>🏷️ ฉลาก</button>
@@ -2894,6 +2912,7 @@ async function fetchLogs() {
                     
                     ${geneLabHtml}
                     ${labelSection}
+                    ${InjectablePreparation.renderReconstitution(drug)}
                     <div style="margin-top:10px;"><strong>💉 วิธีบริหารยา:</strong>
                         ${adminHtml}
                     </div>
@@ -3697,16 +3716,44 @@ async function fetchLogs() {
     }
     async function deleteMaster(table, col, val) { if(confirm("ลบข้อมูล Master ตัวนี้?")) { await supabaseClient.from(table).delete().eq(col, val); loadAllData(); } }
     
+    function openReconstitutionManager(code) {
+        return InjectablePreparation.openEditor({client:supabaseClient,drug:allDrugsRaw.find(d=>d.drug_code===code),
+            canEdit:()=>isAdmin,open:()=>openModal('reconstitution-modal'),close:()=>closeModal('reconstitution-modal'),refresh:fetchDrugs});
+    }
+    let fluidStabilityDraft = new Map();
+    function captureFluidStabilityInputs() {
+        document.querySelectorAll('#fluid-stability-fields textarea').forEach(input=>fluidStabilityDraft.set(input.dataset.fluid,input.value));
+    }
+    function renderFluidStabilityInputs(capture=true) {
+        if(capture)captureFluidStabilityInputs();
+        const target=document.getElementById('fluid-stability-fields');target.replaceChildren();
+        const selected=[...document.querySelectorAll('input[name="comp-fluids"]:checked')];
+        if(!selected.length)return;
+        const heading=document.createElement('p');heading.textContent='ความคงตัวหลังเจือจาง แยกตามสารน้ำ (เว้นว่าง = ใช้ทันที)';heading.style.fontWeight='bold';target.append(heading);
+        selected.forEach(checkbox=>{
+            const label=document.createElement('label');label.textContent=checkbox.value;label.style.display='block';
+            const input=document.createElement('textarea');input.dataset.fluid=checkbox.value;input.value=fluidStabilityDraft.get(checkbox.value)||'';
+            input.setAttribute('aria-label','ความคงตัวหลังเจือจางด้วย '+checkbox.value);
+            input.placeholder='ใช้ทันที หรือระบุเวลา อุณหภูมิ และเงื่อนไขการเก็บ';label.append(input);target.append(label);
+        });
+    }
+    function readFluidStabilities(names) {
+        captureFluidStabilityInputs();
+        return Object.fromEntries(names.map(name=>[name,(fluidStabilityDraft.get(name)||'').trim()||null]));
+    }
+
     function resetAdminForm() { 
         document.getElementById('admin-save-error').hidden = true;
         document.getElementById('admin-save-error').textContent = '';
         editingAdminId = null; 
+        fluidStabilityDraft = new Map();
         if(document.getElementById('select-route').options.length > 0) document.getElementById('select-route').selectedIndex = 0; 
         document.getElementById('input-instruction').value = ''; 
         document.getElementById('input-min-conc').value = ''; 
         document.getElementById('input-max-conc').value = ''; 
         document.getElementById('input-conc-unit').value = ''; 
-        document.querySelectorAll('input[name="comp-fluids"]').forEach(cb => cb.checked = false); 
+        document.querySelectorAll('input[name="comp-fluids"]').forEach(cb => cb.checked = false);
+        renderFluidStabilityInputs(false);
         document.getElementById('btn-save-admin').innerText = "+ บันทึกวิธีใช้"; 
         document.getElementById('btn-cancel-edit').classList.add('hidden'); 
     }
@@ -3716,7 +3763,7 @@ async function fetchLogs() {
     async function fetchCurrentAdmins(c) { 
         // 🌟 ดึงข้อมูลโดยเรียงตาม rank
         const {data} = await supabaseClient.from('drug_administrations')
-            .select('*, routes(route_name)')
+            .select('*, routes(route_name), administration_fluids(fluid_short_name, stability_after_dilution)')
             .eq('drug_code', c)
             .order('rank', { ascending: true })
             .order('id', { ascending: true }); 
@@ -3748,6 +3795,7 @@ async function fetchLogs() {
                 
                 <div style="flex:1; min-width:180px;">
                     <b>${encodeHTML(a.routes?.route_name) || 'Unknown'}:</b> <span style="font-size:0.85rem; color:gray;">${encodeHTML(a.instructions?.substring(0,40)) || ''}...</span>
+                    ${InjectablePreparation.renderFluids(a.administration_fluids,InjectablePreparation.injectableMethod(a,allDrugsRaw.find(d=>d.drug_code===c)||{}))}
                     ${adminEditInfo} </div>
                 <div style="display:flex; gap:5px; flex-wrap:wrap;">
                     <button class="btn btn-outline" style="padding:4px 8px; font-size:0.7rem; color:var(--primary);" ${bindHTMLAction("click", function(event) { prepareAdminForm((a.id), false) })}>✏️</button>
@@ -3803,7 +3851,7 @@ async function fetchLogs() {
         const unlock = lockModalControls('admin-manager-modal');
         try {
             const { data: fluids, error } = await supabaseClient.from('administration_fluids')
-                .select('fluid_short_name').eq('administration_id', adminId);
+                .select('fluid_short_name,stability_after_dilution').eq('administration_id', adminId);
             if (error) throw error;
             if (!Array.isArray(fluids)) throw new Error('ไม่สามารถอ่านรายการสารน้ำได้');
             // Only replace the form after the complete fluid selection is loaded.
@@ -3814,6 +3862,8 @@ async function fetchLogs() {
             document.getElementById('input-max-conc').value = admin.max_conc ?? '';
             document.getElementById('input-conc-unit').value = admin.conc_unit || '';
             document.querySelectorAll('input[name="comp-fluids"]').forEach(cb => cb.checked = fluidNames.includes(cb.value));
+            fluidStabilityDraft = new Map(fluids.map(f=>[f.fluid_short_name,f.stability_after_dilution||'']));
+            renderFluidStabilityInputs(false);
             editingAdminId = isCopy ? null : admin.id;
             document.getElementById('btn-save-admin').innerText = isCopy ? '💾 บันทึกเป็นใหม่' : '💾 ยืนยันแก้ไข';
             document.getElementById('btn-cancel-edit').classList.remove('hidden');
@@ -3829,8 +3879,8 @@ async function fetchLogs() {
     }
 
     // No direct-write fallback: both tables must be committed by the same RPC.
-    async function saveAdministrationWithFluids(payload, fluidNames, administrationId = null) {
-        const { data, error } = await supabaseClient.rpc('save_administration_with_fluids', {
+    async function saveAdministrationWithFluids(payload, fluidNames, administrationId = null, fluidStabilities = {}) {
+        const { data, error } = await supabaseClient.rpc('save_administration_with_stability', {
             p_administration_id: administrationId,
             p_drug_code: payload.drug_code,
             p_route_code: payload.route_code,
@@ -3838,7 +3888,8 @@ async function fetchLogs() {
             p_min_conc: payload.min_conc,
             p_max_conc: payload.max_conc,
             p_conc_unit: payload.conc_unit,
-            p_fluid_names: fluidNames
+            p_fluid_names: fluidNames,
+            p_fluid_stabilities: fluidStabilities
         });
         if (error) throw error;
         if (data == null || !/^[1-9]\d*$/.test(String(data))) {
@@ -3883,7 +3934,7 @@ async function fetchLogs() {
             adminSaveInProgress = true;
             unlock = lockModalControls('admin-manager-modal');
             button.innerText = 'กำลังบันทึก...';
-            await saveAdministrationWithFluids(payload, fluidNames, editingAdminId);
+            await saveAdministrationWithFluids(payload, fluidNames, editingAdminId, readFluidStabilities(fluidNames));
             saved = true;
             resetAdminForm();
         } catch (error) {
@@ -3955,7 +4006,7 @@ async function fetchLogs() {
             unlock = lockModalControls('bulk-copy-modal');
             button.innerText = 'กำลังคัดลอก...';
             const { data: sourceFluids, error: readError } = await supabaseClient.from('administration_fluids')
-                .select('fluid_short_name').eq('administration_id', adminId);
+                .select('fluid_short_name,stability_after_dilution').eq('administration_id', adminId);
             if (readError) throw readError;
             if (!Array.isArray(sourceFluids)) throw new Error('ไม่สามารถอ่านรายการสารน้ำต้นฉบับได้');
             const fluidNames = sourceFluids.map(f => f.fluid_short_name);
@@ -3969,7 +4020,7 @@ async function fetchLogs() {
                         min_conc: sourceAdmin.min_conc === '' ? null : sourceAdmin.min_conc,
                         max_conc: sourceAdmin.max_conc === '' ? null : sourceAdmin.max_conc,
                         conc_unit: sourceAdmin.conc_unit || null
-                    }, fluidNames);
+                    }, fluidNames, null, Object.fromEntries(sourceFluids.map(f=>[f.fluid_short_name,f.stability_after_dilution||null])));
                     successCount++;
                     refreshedDrugCodes.push(target.value);
                     target.checked = false;

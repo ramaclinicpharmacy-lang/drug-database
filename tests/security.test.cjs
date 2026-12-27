@@ -79,6 +79,14 @@ async function openPage(file, run, fixtureOptions = {}) {
                 {id:3,drug_a:'Alpha',drug_b:'Delta',y_site_result:'U',admixture_result:'N'}
             ];
         }
+        if(fixtureOptions.preparation){
+            const d=window.__fixtures.drugs[0];d.dosage_form='Powder for injection';
+            d.reconstitution_options=[{solution:'SWFI',volume_ml:9.6,final_volume_ml:10,stability:'24 h at 2–8°C'},{solution:'NSS',volume_ml:10,final_volume_ml:10.4,stability:null}];
+            const method={id:1,drug_code:d.drug_code,route_code:'IV',routes:{route_code:'IV',route_name:'Intravenous'},rank:1,instructions:'Synthetic test instructions',min_conc:1,max_conc:10,conc_unit:'mg/mL',administration_fluids:[{fluid_short_name:'NSS',stability_after_dilution:'6 h at room temperature'},{fluid_short_name:'D5W',stability_after_dilution:null}]};
+            d.drug_administrations=[method];window.__fixtures.drug_administrations=[method];
+            window.__fixtures.administration_fluids=method.administration_fluids;
+            window.__fixtures.routes=[method.routes,{route_code:'PO',route_name:'Oral'}];window.__fixtures.fluids=[{short_name:'NSS',full_name:'Normal saline'},{short_name:'D5W',full_name:'Dextrose'}];
+        }
         window.__reads=[];
         window.__writes = [];
         function query(table) {
@@ -105,17 +113,26 @@ async function openPage(file, run, fixtureOptions = {}) {
             q.range = first => { q.first = first; return q; };
             q.single = q.maybeSingle = () => { q.singleRow = true; return q; };
             for (const op of ['insert', 'upsert', 'delete', 'update']) q[op] = payload => {
-                q.operation = op; window.__writes.push({ table, operation: op, payload });
+                q.operation = op; q.payload=payload; window.__writes.push({ table, operation: op, payload });
                 if (table === 'enteral_nutrients' && op === 'upsert') {
                     window.__fixtures[table] = window.__fixtures[table].filter(row => row.drug_code !== payload.drug_code);
                     window.__fixtures[table].push(structuredClone(payload));
                 }
                 return q;
             };
-            q.then = (yes, no) => Promise.resolve(fixtureOptions.missingBasisColumn && table === 'enteral_nutrients' && q.columns === 'base_kcal'
+            const ordinaryThen = (yes, no) => Promise.resolve(fixtureOptions.missingBasisColumn && table === 'enteral_nutrients' && q.columns === 'base_kcal'
                 ? { data: null, error: { code: '42703', message: 'column base_kcal does not exist' } } : {
                 data: q.operation !== 'select' ? [] : q.first ? [] : q.singleRow ? null : structuredClone(window.__fixtures[table] || []), error: null
             }).then(yes, no);
+            q.then=(yes,no)=>{
+                if(fixtureOptions.preparation&&table==='drugs'&&q.singleRow){
+                    if(q.operation==='update'&&window.__prepWriteError||q.operation==='select'&&window.__prepReadError)return Promise.resolve({data:null,error:{message:'Synthetic preparation failure'}}).then(yes,no);
+                    const finish=()=>{if(q.operation==='update')Object.assign(window.__fixtures.drugs[0],structuredClone(q.payload));return {data:structuredClone(window.__fixtures.drugs[0]),error:null};};
+                    if(q.operation==='update'&&window.__prepHold)return new Promise(resolve=>window.__finishPreparation=()=>resolve(finish())).then(yes,no);
+                    return Promise.resolve(finish()).then(yes,no);
+                }
+                return ordinaryThen(yes,no);
+            };
             return q;
         }
         window.__verifiedIvUser = fixtureOptions.ivSignedOut ? null : { id: 'user-1', email: 'test@example.test', is_anonymous: !!fixtureOptions.ivAnonymous };
@@ -713,7 +730,7 @@ test('administration editor uses one RPC, preserves failed inputs, and prevents 
         assert.equal(await page.locator('#input-instruction').isDisabled(), true);
         assert.equal(await page.evaluate(() => window.__rpcCalls.length), 1);
         const sent = await page.evaluate(() => window.__rpcCalls[0]);
-        assert.equal(sent.name, 'save_administration_with_fluids');
+        assert.equal(sent.name, 'save_administration_with_stability');
         assert.equal(sent.args.p_administration_id, 1);
         assert.equal(sent.args.p_instructions, '60 min');
         assert.equal(sent.args.p_min_conc, 0);
@@ -3072,4 +3089,58 @@ test('IV usage chart switches daily, weekly and full monthly totals',async()=>{
     assert.match((await chart()).label,/เดือน/);
     const tooltip=await page.evaluate(()=>window.__usageConfig.options.plugins.tooltip.callbacks.title([{dataIndex:0}]));assert.ok(tooltip.length>0);
  });
+});
+
+test('injectable preparation displays and edits solution, added/final volumes and both stability defaults safely',async()=>{
+ await openPage('index',async page=>{
+    await page.waitForFunction(()=>allDrugsRaw.length>0);
+    await page.evaluate(()=>{expandedCards.add(allDrugsRaw[0].drug_code);renderDrugs(allDrugsRaw);});
+    assert.match(await page.locator('.reconstitution-info').innerText(),/9.6 mL/);assert.match(await page.locator('.reconstitution-info').innerText(),/10.4 mL/);
+    assert.match(await page.locator('.reconstitution-info').innerText(),/ใช้ทันที/);
+    assert.match(await page.locator('.dilution-fluid').first().innerText(),/6 h at room temperature/);
+    assert.match(await page.locator('.dilution-fluid').nth(1).innerText(),/ใช้ทันที/);
+    await page.getByRole('button',{name:'🧪 ละลายยา',exact:true}).click();await page.waitForFunction(()=>!document.getElementById('reconstitution-save').disabled);
+    assert.equal(await page.locator('.reconstitution-row').count(),2);
+    await page.locator('.reconstitution-row').first().locator('[data-field=volume_ml]').fill('11');
+    await page.locator('.reconstitution-row').first().locator('[data-field=final_volume_ml]').fill('12');
+    await page.locator('.reconstitution-row').first().locator('[data-field=stability]').fill(text);
+    await page.evaluate(()=>window.__prepWriteError=true);await page.locator('#reconstitution-save').click();
+    await page.waitForFunction(()=>document.getElementById('reconstitution-status').textContent.includes('บันทึกไม่สำเร็จ'));
+    assert.equal(await page.locator('.reconstitution-row').first().locator('[data-field=volume_ml]').inputValue(),'11');
+    await page.evaluate(()=>{window.__prepWriteError=false;window.__prepHold=true;});await page.locator('#reconstitution-save').click();
+    await page.waitForFunction(()=>typeof window.__finishPreparation==='function');assert.equal(await page.locator('#reconstitution-save').isDisabled(),true);
+    await page.evaluate(()=>window.__finishPreparation());await page.waitForFunction(()=>document.getElementById('reconstitution-modal').style.display==='none');
+    const saved=await page.evaluate(()=>window.__fixtures.drugs[0].reconstitution_options);assert.equal(saved[0].volume_ml,11);assert.equal(saved[0].final_volume_ml,12);assert.equal(saved[0].stability,text);
+    assert.equal(await page.locator('.reconstitution-info img').count(),0);
+    await page.evaluate(()=>{window.__prepHold=false;return openReconstitutionManager(allDrugsRaw[0].drug_code);});
+    assert.equal(await page.locator('.reconstitution-row').first().locator('[data-field=volume_ml]').inputValue(),'11');
+    await page.locator('#reconstitution-add').click();await page.locator('#reconstitution-save').click();assert.match(await page.locator('#reconstitution-status').innerText(),/กรุณาระบุสารละลาย/);
+    await page.locator('.reconstitution-row').last().getByRole('button',{name:'ลบสูตรนี้'}).click();
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('#reconstitution-modal').evaluate(el=>el.scrollTop=0);
+    assert.ok(await page.locator('#reconstitution-modal').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.screenshot({path:'/tmp/reconstitution-editor-mobile.png'});
+ },{preparation:true});
+});
+test('dilution stability edits retain per-fluid drafts, copy through the atomic RPC and clear on reset',async()=>{
+ await openPage('index',async page=>{
+    await page.waitForFunction(()=>allDrugsRaw.length>0);
+    await page.evaluate(async()=>{await openAdminManager(allDrugsRaw[0].drug_code,'Test');await prepareAdminForm(1,false);});
+    const nss=page.locator('#fluid-stability-fields textarea[data-fluid=NSS]');assert.equal(await nss.inputValue(),'6 h at room temperature');
+    await nss.fill('24 h at 2–8°C');await page.locator('label[for=fluid-cb-0]').click();await page.locator('label[for=fluid-cb-0]').click();
+    assert.equal(await nss.inputValue(),'24 h at 2–8°C');
+    await page.evaluate(()=>{window.__rpcCalls=[];window.__mockClient.rpc=async(name,args)=>{window.__rpcCalls.push({name,args});return {data:null,error:{message:'Synthetic method failure'}};};});
+    await page.locator('#btn-save-admin').click();assert.equal(await nss.inputValue(),'24 h at 2–8°C');
+    const sent=await page.evaluate(()=>window.__rpcCalls[0]);assert.equal(sent.name,'save_administration_with_stability');assert.deepEqual(sent.args.p_fluid_stabilities,{NSS:'24 h at 2–8°C',D5W:null});
+    await page.evaluate(()=>resetAdminForm());assert.equal(await page.locator('#fluid-stability-fields textarea').count(),0);
+    await page.evaluate(async()=>{await prepareAdminForm(1,true);});assert.equal(await nss.inputValue(),'6 h at room temperature');assert.equal(await page.evaluate(()=>editingAdminId),null);
+ },{preparation:true});
+});
+test('preparation editor blocks guests and disables save after an incomplete read',async()=>{
+ await openPage('index',async page=>{
+    await page.waitForFunction(()=>allDrugsRaw.length>0);
+    await page.evaluate(async()=>{isAdmin=false;await openReconstitutionManager(allDrugsRaw[0].drug_code);});assert.equal(await page.locator('#reconstitution-modal').isVisible(),false);
+    await page.evaluate(async()=>{isAdmin=true;window.__prepReadError=true;await openReconstitutionManager(allDrugsRaw[0].drug_code);});
+    assert.equal(await page.locator('#reconstitution-save').isDisabled(),true);assert.match(await page.locator('#reconstitution-status').innerText(),/โหลดข้อมูลไม่สำเร็จ/);
+ },{preparation:true});
 });
