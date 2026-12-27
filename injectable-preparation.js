@@ -51,12 +51,20 @@
         $('reconstitution-drug-name').textContent=drug.drug_name;
         $('reconstitution-status').textContent='กำลังโหลดข้อมูลล่าสุด…';list.replaceChildren();
         const save=$('reconstitution-save'),add=$('reconstitution-add');save.disabled=true;add.disabled=true;open();
+        if(!$('reconstitution-solution-suggestions')){
+            const suggestions=document.createElement('datalist');suggestions.id='reconstitution-solution-suggestions';
+            for(const value of ['SWFI (Sterile Water for Injection)','ตัวทำละลายที่ให้มาพร้อมยา']){
+                const option=document.createElement('option');option.value=value;suggestions.append(option);
+            }
+            $('reconstitution-modal').append(suggestions);
+        }
         function row(values={}){
             const box=document.createElement('div');box.className='reconstitution-row section-box';
             for(const [key,label,type] of [['solution','สารละลายที่ใช้','text'],['volume_ml','ปริมาตรที่เติม (mL)','number'],['final_volume_ml','ปริมาตรสุดท้าย (mL)','number'],['stability','ความคงตัวหลังละลาย','textarea']]){
                 const field=document.createElement('label');field.textContent=label;field.style.display='block';
                 const input=document.createElement(type==='textarea'?'textarea':'input');if(type!=='textarea')input.type=type;
                 input.dataset.field=key;input.setAttribute('aria-label',label);input.value=values[key]??'';
+                if(key==='solution'){input.setAttribute('list','reconstitution-solution-suggestions');input.placeholder='เลือกคำแนะนำ หรือพิมพ์สารละลายอื่น';}
                 if(type==='number'){input.step='any';input.min='0';}
                 if(key==='stability')input.placeholder='เว้นว่าง = ใช้ทันที · ระบุเวลา อุณหภูมิ และเงื่อนไขการเก็บ';
                 field.append(input);box.append(field);
