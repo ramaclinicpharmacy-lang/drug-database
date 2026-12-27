@@ -6,6 +6,8 @@ const { PGlite } = require('@electric-sql/pglite');
 const folder = path.join(__dirname, '..', 'supabase', 'migrations');
 const migration = fs.readFileSync(path.join(folder, fs.readdirSync(folder).find(n => n.endsWith('_administration_atomic_save.sql'))), 'utf8');
 
+const stabilityMigration=fs.readFileSync(path.join(folder,fs.readdirSync(folder).find(n=>n.endsWith('_injectable_preparation_stability.sql'))),'utf8');
+
 async function fixture() {
     const db = new PGlite();
     await db.exec(`
@@ -47,6 +49,7 @@ async function fixture() {
         create policy read_fluids on public.administration_fluids for select using (true);
         create policy insert_fluids on public.administration_fluids for insert to authenticated with check (true);
         create policy delete_fluids on public.administration_fluids for delete to authenticated using (true);
+        create policy update_fluids on public.administration_fluids for update to authenticated using (true) with check (true);
         grant select,insert,update,delete on public.drug_administrations, public.administration_fluids to authenticated;
         grant select on public.drug_administrations, public.administration_fluids to anon;
         grant usage,select on all sequences in schema public to authenticated;
@@ -56,6 +59,7 @@ async function fixture() {
         select set_config('request.jwt.claims','{"email":"editor@example.test"}',false);
     `);
     await db.exec(migration);
+    await db.exec(stabilityMigration);
     return db;
 }
 async function call(db, { id = null, drug = 'A', text = '60 min', fluids = ['NSS'], min = null } = {}, role = 'authenticated') {
@@ -128,4 +132,48 @@ test('RPC denies anon, respects parent/child RLS and never silently accepts a fi
         assert.equal(f.prosecdef, false);
         assert.ok(f.proconfig.some(v => v.startsWith('search_path=')));
     } finally { await db.close(); }
+});
+
+async function callStability(db,{id=null,drug='A',fluids=['NSS','D5W'],values={NSS:'24 h at 2–8°C',D5W:'6 h at room temperature'},instruction='new method'}={},role='authenticated'){
+ await db.exec(`set role ${role}`);
+ try{return (await db.query(`select public.save_administration_with_stability($1,$2,'IV',$3,null,null,'mg/mL',$4::text[],$5::jsonb) id`,[id,drug,instruction,fluids,JSON.stringify(values)])).rows[0].id;}
+ finally{await db.exec('reset role');}
+}
+test('stability RPC saves per-fluid conditions, copies, clears blanks, and survives legacy edits',async()=>{
+ const db=await fixture();try{
+  const id=await callStability(db);let rows=(await snapshot(db)).fluids;
+  assert.equal(rows.find(r=>r.fluid_short_name==='NSS').stability_after_dilution,'24 h at 2–8°C');
+  await call(db,{id,fluids:['NSS','D5W']});rows=(await snapshot(db)).fluids;
+  assert.equal(rows.find(r=>r.fluid_short_name==='D5W').stability_after_dilution,'6 h at room temperature');
+  await callStability(db,{drug:'B',values:{NSS:'24 h at 2–8°C',D5W:null}});
+  await callStability(db,{id,values:{NSS:' ',D5W:'1 h\nProtect from light'}});
+  rows=(await snapshot(db)).fluids.filter(r=>r.administration_id===id);
+  assert.equal(rows.find(r=>r.fluid_short_name==='NSS').stability_after_dilution,null);
+  assert.equal(rows.find(r=>r.fluid_short_name==='D5W').stability_after_dilution,'1 h\nProtect from light');
+  await db.exec(stabilityMigration);
+ }finally{await db.close();}
+});
+test('stability failures and filtered updates roll back parent, fluid and audit changes',async()=>{
+ const db=await fixture();try{
+  const id=await callStability(db);const before=await snapshot(db);
+  await db.exec(`create function reject_stability() returns trigger language plpgsql as $$begin if NEW.stability_after_dilution='reject' then raise exception 'synthetic stability failure';end if;return NEW;end$$;create trigger reject_stability before update on administration_fluids for each row execute function reject_stability();`);
+  await assert.rejects(callStability(db,{id,values:{NSS:'reject'}}),/synthetic/);assert.deepEqual(await snapshot(db),before);
+  await assert.rejects(callStability(db,{id,values:{UNKNOWN:'24 h'}}),/selected fluid/);
+  await assert.rejects(callStability(db,{id,values:{NSS:24}}),/must be text/);
+  await assert.rejects(callStability(db,{id,drug:'B'}),/no longer exists/);
+  await assert.rejects(callStability(db,{id},'anon'),/permission denied/);
+  assert.deepEqual(await snapshot(db),before);
+  await db.exec('drop policy update_fluids on administration_fluids');
+  await assert.rejects(callStability(db,{id,values:{NSS:'different stability'}}),/could not be saved/);assert.deepEqual(await snapshot(db),before);
+ }finally{await db.close();}
+});
+test('reconstitution defaults are empty arrays and retain supplied numeric and stability values',async()=>{
+ const db=await fixture();try{
+  assert.deepEqual((await db.query("select reconstitution_options from drugs where drug_code='A'")).rows[0].reconstitution_options,[]);
+  const value=[{solution:'SWFI',volume_ml:9.6,final_volume_ml:10,stability:'24 h at 2–8°C'}];
+  await db.query("update drugs set reconstitution_options=$1::jsonb where drug_code='A'",[JSON.stringify(value)]);
+  assert.deepEqual((await db.query("select reconstitution_options from drugs where drug_code='A'")).rows[0].reconstitution_options,value);
+  await assert.rejects(db.exec("update drugs set reconstitution_options='{}'"),/check constraint/);
+  const f=(await db.query("select prosecdef from pg_proc where proname='save_administration_with_stability'")).rows[0];assert.equal(f.prosecdef,false);
+ }finally{await db.close();}
 });
